@@ -9,6 +9,8 @@ namespace Lertaro.Core.Tests.Hook.InlineSearch;
 [DoNotParallelize]
 public sealed class KeyboardHookServiceTests
 {
+    private readonly HashSet<int> _downKeys = [];
+
     [TestInitialize]
     public void Initialize() => UserSettings.ForceReload();
 
@@ -79,12 +81,15 @@ public sealed class KeyboardHookServiceTests
     }
 
     [TestMethod]
-    [DataRow(0x41)]
-    [DataRow(0x7B)]
     [DataRow(0xA4)]
     [DataRow(0xA0)]
     [DataRow(0x5B)]
     [DataRow(0xA3)]
+    [DataRow(0x01)]
+    [DataRow(0x02)]
+    [DataRow(0x04)]
+    [DataRow(0x05)]
+    [DataRow(0x06)]
     public void HookCallbackCore_OtherKeyAlreadyHeld_CancelsBothTaps(int otherKey)
     {
         using var service = CreateService("Ctrl");
@@ -213,16 +218,16 @@ public sealed class KeyboardHookServiceTests
         Assert.AreEqual(1, requests);
     }
 
-    public static IEnumerable<(int Key, string Position, uint Flags, bool QuickSwitch)> HighFunctionInterferenceCases =>
-        from key in Enumerable.Range(0x7C, 12)
+    public static IEnumerable<(int Key, string Position, uint Flags, bool QuickSwitch)> MaskKeyInterferenceCases =>
+        from key in Enumerable.Range(0x7C, 12).Append(0x07)
         from position in new[] { "held", "first", "between", "second" }
         from flags in new[] { 0u, 0x10u }
         from quickSwitch in new[] { false, true }
         select (key, position, flags, quickSwitch);
 
     [TestMethod]
-    [DynamicData(nameof(HighFunctionInterferenceCases))]
-    public void HookCallbackCore_HighFunctionInterference_TriggersOnlyOnSecondRelease(
+    [DynamicData(nameof(MaskKeyInterferenceCases))]
+    public void HookCallbackCore_MaskKeyInterference_TriggersOnlyOnSecondRelease(
         int key, string position, uint flags, bool quickSwitch)
     {
         using var service = CreateService(quickSwitch ? "Alt+F9" : "Ctrl");
@@ -256,6 +261,130 @@ public sealed class KeyboardHookServiceTests
         Assert.AreEqual(1, activations);
     }
 
+    [TestMethod]
+    public void HookCallbackCore_StuckUnassignedKey_KeepsChordsWorking()
+    {
+        using var service = CreateService("Ctrl");
+        var summons = 0;
+        var panels = 0;
+        service.OnDoubleCtrl += () => summons++;
+        service.OnQuickPanelHotkey += () => panels++;
+        Feed(service, 0x07, 0x100, 900); // Never released.
+
+        CtrlTap(service, 1000);
+        Feed(service, 0xA2, 0x100, 1150);
+        Feed(service, 0x56, 0x100, 1155);
+        Feed(service, 0x56, 0x101, 1160);
+        Feed(service, 0xA2, 0x101, 1170);
+        Assert.AreEqual(0, summons, "Ctrl+V must still cancel the tap.");
+
+        Feed(service, 0xA2, 0x100, 1300);
+        Assert.AreEqual((IntPtr)1, Feed(service, 0x71, 0x100, 1305));
+        Feed(service, 0x71, 0x101, 1310);
+        Feed(service, 0xA2, 0x101, 1315);
+        Assert.AreEqual(1, panels, "Ctrl+F2 must still fire.");
+
+        CtrlTap(service, 1450);
+        CtrlTap(service, 1600);
+        Assert.AreEqual(1, summons);
+    }
+
+    [TestMethod]
+    [DataRow(0u)]
+    [DataRow(0x10u)]
+    public void HookCallbackCore_ReleaseSnapshotAlreadyUp_StillCompletesDoubleTap(uint flags)
+    {
+        using var service = CreateService("Ctrl");
+        var summons = 0;
+        service.OnDoubleCtrl += () => summons++;
+        Feed(service, 0xA2, 0x100, 1000, flags);
+        Feed(service, 0xA2, 0x101, 1010, flags, _ => false);
+        Feed(service, 0xA2, 0x100, 1150, flags);
+        Assert.AreEqual(0, summons);
+        Feed(service, 0xA2, 0x101, 1160, flags, _ => false);
+        Assert.AreEqual(1, summons);
+    }
+
+    [TestMethod]
+    public void HookCallbackCore_MissingRelease_RequiresFreshPairAfterRecovery()
+    {
+        using var service = CreateService("Ctrl");
+        var summons = 0;
+        service.OnDoubleCtrl += () => summons++;
+        Feed(service, 0xA2, 0x100, 1000);
+        _downKeys.Clear(); // Release happened on another desktop, without reaching the hook.
+
+        CtrlTap(service, 1500);
+        Assert.AreEqual(0, summons);
+        CtrlTap(service, 1650);
+        Assert.AreEqual(1, summons);
+    }
+
+    [TestMethod]
+    public void HookCallbackCore_SnapshotUpOnOtherKey_DoesNotReviveCancelledTap()
+    {
+        using var service = CreateService("Ctrl");
+        var summons = 0;
+        service.OnDoubleCtrl += () => summons++;
+        CtrlTap(service, 1000);
+        Feed(service, 0xA2, 0x100, 1150);
+        Feed(service, 0x56, 0x100, 1160, snapshot: _ => false);
+        Feed(service, 0x56, 0x101, 1170, snapshot: _ => false);
+        Feed(service, 0xA2, 0x101, 1180, snapshot: _ => false);
+        CtrlTap(service, 1300);
+        Assert.AreEqual(0, summons);
+        CtrlTap(service, 1450);
+        Assert.AreEqual(1, summons);
+    }
+
+    public static IEnumerable<(int Key, string Position, uint Flags)> OrdinaryInterferenceCases =>
+        from key in new[] { 0x03, 0x41, 0x7B, 0x92, 0xC3, 0xFF }
+        from position in new[] { "held", "first", "between", "second" }
+        from flags in new[] { 0u, 0x10u }
+        select (key, position, flags);
+
+    [TestMethod]
+    [DynamicData(nameof(OrdinaryInterferenceCases))]
+    public void HookCallbackCore_OrdinaryKeys_CancelOnlyWhenUsedDuringGesture(int key, string position, uint flags)
+    {
+        using var service = CreateService("Ctrl");
+        var summons = 0;
+        service.OnDoubleCtrl += () => summons++;
+        void Press(uint time) => Feed(service, key, 0x100, time, flags);
+
+        if (position == "held") Press(900);
+        Feed(service, 0xA2, 0x100, 1000, flags);
+        if (position == "first") Press(1005);
+        Feed(service, 0xA2, 0x101, 1010, flags);
+        if (position == "between") Press(1100);
+        Feed(service, 0xA2, 0x100, 1150, flags);
+        if (position == "second") Press(1155);
+        Assert.AreEqual(0, summons);
+        Feed(service, 0xA2, 0x101, 1160, flags);
+        var expected = position == "held" ? 1 : 0;
+        Assert.AreEqual(expected, summons);
+
+        // Let any clean tap after the cancellation expire. The still-held key must not disable a new pair.
+        CtrlTap(service, 2000);
+        Assert.AreEqual(expected, summons);
+        CtrlTap(service, 2150);
+        Assert.AreEqual(expected + 1, summons);
+    }
+
+    [TestMethod]
+    public void HookCallbackCore_PreHeldOrdinaryKeyReleasedDuringTap_CancelsTheGesture()
+    {
+        using var service = CreateService("Ctrl");
+        var summons = 0;
+        service.OnDoubleCtrl += () => summons++;
+        Feed(service, 0x41, 0x100, 900);
+        CtrlTap(service, 1000);
+        Feed(service, 0xA2, 0x100, 1150);
+        Feed(service, 0x41, 0x101, 1155);
+        Feed(service, 0xA2, 0x101, 1160);
+        Assert.AreEqual(0, summons);
+    }
+
     private sealed class DialogAdapter : IFileDialogAdapter
     {
         public bool CanHandle(IntPtr hwnd, string className, string processName) => true;
@@ -278,13 +407,14 @@ public sealed class KeyboardHookServiceTests
         return service;
     }
 
-    private static void CtrlTap(KeyboardHookService service, uint time)
+    private void CtrlTap(KeyboardHookService service, uint time)
     {
         Feed(service, 0xA2, 0x100, time);
         Feed(service, 0xA2, 0x101, time + 10);
     }
 
-    private static IntPtr Feed(KeyboardHookService service, int key, int message, uint time, uint flags = 0x10)
+    private IntPtr Feed(KeyboardHookService service, int key, int message, uint time, uint flags = 0x10,
+        Func<int, bool>? snapshot = null)
     {
         var data = Marshal.AllocHGlobal(Marshal.SizeOf<KeyboardNativeMethods.KBDLLHOOKSTRUCT>());
         try
@@ -293,7 +423,10 @@ public sealed class KeyboardHookServiceTests
             {
                 vkCode = (uint)key, flags = flags, time = time
             }, data, false);
-            return service.HookCallbackCore(0, (IntPtr)message, data);
+            var result = service.HookCallbackCore(0, (IntPtr)message, data, snapshot ?? _downKeys.Contains);
+            if (message is 0x101 or 0x105) _downKeys.Remove(key);
+            else _downKeys.Add(key);
+            return result;
         }
         finally { Marshal.FreeHGlobal(data); }
     }

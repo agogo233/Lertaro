@@ -1,4 +1,6 @@
 {
+  "Update_AddGitHubMirrorHint": "尚未配置 GitHub 下载镜像。请在“设置 → 通用 → 系统”中添加镜像地址后重试。",
+  "Common_CopyError": "复制错误信息",
   "Plugins_EntryImport": "导入条目",
   "Plugins_EntryExport": "导出所选条目",
   "Plugins_EntryErrorTitle": "条目导入导出失败",
@@ -445,6 +447,8 @@
   "General_GitHubMirrors": "GitHub 镜像 (最多 3 个，依次回退)",
   "General_GitHubMirrorsHint": "仅用于 GitHub 来源的更新下载，GitLab 来源不走镜像。原下载链接会整段拼在镜像地址之后，例如 https://mirror.example.com/https://github.com/...，末尾斜杠会自动补齐。按 1、2、3 依次尝试，全部失败再直连原地址；留空表示不使用。",
   "General_GitHubMirrorInvalid": "镜像地址必须以 http:// 或 https:// 开头，并且包含主机名。",
+  "General_GitHubToken": "GitHub 个人访问令牌 (Token)",
+  "General_GitHubTokenHint": "选填，仅用于直连 GitHub 的请求，绝不会发送给下载镜像站。",
   "General_GitLabToken": "GitLab 个人访问令牌 (Token)",
   "General_GitLabTokenHint": "GitLab 的更新检查必须填入个人访问令牌：留空则完全不检查 GitLab 来源，更新下载也不会走 GitLab，只能等 GitHub 来源（约 2 天后）的版本。",
   "General_GitLabTokenLink": "Token 获取链接",

@@ -43,6 +43,7 @@ internal static class UserSettingsPersistence
     private static UserSettings LoadFromDisk()
     {
         var settings = LoadFromPath(SettingsPath, out _);
+        ProtectStoredUpdateTokens(SettingsPath);
         IndexRuleMigration.Ensure(settings);
         LegacyPluginSettingsMigration.Upgrade(SettingsPath, settings);
         if (settings.PluginSettingsStorageVersion != 1) throw new InvalidDataException("Unsupported plugin settings storage version.");
@@ -73,6 +74,19 @@ internal static class UserSettingsPersistence
             : throw new InvalidDataException($"No valid user settings remain at '{path}'. Restore a backup before saving.");
     }
 
+    internal static void ProtectStoredUpdateTokens(string settingsPath)
+    {
+        // Migrate old settings and their existing backups without rotating plaintext into a new backup.
+        for (var index = 0; index <= BackupCount; index++)
+        {
+            var path = index == 0 ? settingsPath : $"{settingsPath}.bak.{index}";
+            var json = SettingsFileReader.ReadIfPresent(path);
+            if (json == null) continue;
+            var protectedJson = UpdateTokenJsonConverter.ProtectLegacyTokens(json);
+            if (protectedJson != json) AtomicFileStore.Write(path, protectedJson);
+        }
+    }
+
     /// <summary>Parses settings JSON with hotkey normalization; null when it cannot be parsed.</summary>
     public static UserSettings? TryParse(string json)
     {
@@ -90,6 +104,7 @@ internal static class UserSettingsPersistence
             NormalizeHotkeys(settings);
             settings.UiFontFamilies = UiFontSettings.Normalize(settings.UiFontFamilies);
             settings.GitHubUpdateMirrors = UpdateMirrorSettings.Normalize(settings.GitHubUpdateMirrors);
+            settings.GitHubUpdateToken = UpdateMirrorSettings.NormalizeToken(settings.GitHubUpdateToken);
             settings.GitLabUpdateToken = UpdateMirrorSettings.NormalizeToken(settings.GitLabUpdateToken);
             IndexRuleMigration.Ensure(settings);
             return settings;
@@ -117,6 +132,7 @@ internal static class UserSettingsPersistence
         NormalizeHotkeys(settings);
         settings.UiFontFamilies = UiFontSettings.Normalize(settings.UiFontFamilies);
         settings.GitHubUpdateMirrors = UpdateMirrorSettings.Normalize(settings.GitHubUpdateMirrors);
+        settings.GitHubUpdateToken = UpdateMirrorSettings.NormalizeToken(settings.GitHubUpdateToken);
         settings.GitLabUpdateToken = UpdateMirrorSettings.NormalizeToken(settings.GitLabUpdateToken);
         lock (CacheLock)
         {
@@ -183,6 +199,7 @@ internal static class UserSettingsPersistence
         var restored = TryParse(json)
             ?? throw new InvalidDataException($"The file is not a valid user settings file: {sourcePath}");
         json = LegacyPluginSettingsMigration.Prepare(settingsPath, restored, json) ?? json;
+        json = UpdateTokenJsonConverter.ProtectLegacyTokens(json);
         restored.PluginSettings = PluginSettingsStore.Load(settingsPath);
         RotateBackups(settingsPath, backupCount);
         AtomicFileStore.Write(settingsPath, json);
