@@ -53,7 +53,11 @@ internal static class ArkeStateParser
             : null;
     }
 
-    /// <summary>Every folder path exposed by any tab pane of any window, tagged with that window's handle.</summary>
+    /// <summary>
+    /// Every folder path exposed by any tab pane of any window, tagged with that window's handle.
+    /// The active tab's active pane -- the folder the user is looking at -- is reported first, so the
+    /// opened-folder list keeps that entry as its leading row.
+    /// </summary>
     internal static IReadOnlyList<OpenedFolder> OpenedFolders(string? stateJson)
     {
         var folders = new List<OpenedFolder>();
@@ -64,15 +68,23 @@ internal static class ArkeStateParser
                 || !window.TryGetProperty("hwnd", out var handle)
                 || !TryParseHwnd(handle.GetString(), out var hwnd))
                 continue;
+            var reported = new List<(string Path, bool Current)>();
             foreach (var tab in EnumerateArray(window, "tabs"))
+            {
+                var tabActive = IsFlagged(tab, "active");
                 foreach (var pane in EnumerateArray(tab, "panes"))
                 {
                     var path = pane.ValueKind == JsonValueKind.Object && pane.TryGetProperty("location", out var location)
                         ? FolderPath(location)
                         : null;
                     if (path != null)
-                        folders.Add(new OpenedFolder(path, hwnd));
+                        reported.Add((path, tabActive && IsFlagged(pane, "active")));
                 }
+            }
+            // LINQ's OrderByDescending is stable: the active folder goes first, every other entry
+            // keeps the order Arke reported it in.
+            foreach (var (path, _) in reported.OrderByDescending(entry => entry.Current))
+                folders.Add(new OpenedFolder(path, hwnd));
         }
         return folders;
     }
@@ -84,13 +96,16 @@ internal static class ArkeStateParser
         foreach (var item in EnumerateArray(parent, child))
         {
             first = item;
-            if (item.ValueKind == JsonValueKind.Object
-                && item.TryGetProperty("active", out var active)
-                && active.ValueKind == JsonValueKind.True)
+            if (IsFlagged(item, "active"))
                 return item;
         }
         return first;
     }
+
+    private static bool IsFlagged(JsonElement item, string name) =>
+        item.ValueKind == JsonValueKind.Object
+        && item.TryGetProperty(name, out var value)
+        && value.ValueKind == JsonValueKind.True;
 
     private static JsonElement PickWindow(JsonElement windows, nint targetHwnd)
     {
