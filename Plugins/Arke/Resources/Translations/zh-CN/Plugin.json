@@ -1,0 +1,4 @@
+{
+  "Arke_Description": "读取 Arke 正在浏览的文件夹及其已打开的标签页，让搜索范围跟随你正在看的内容。",
+  "Arke_Path": "arke.exe 路径（留空自动查找）"
+}

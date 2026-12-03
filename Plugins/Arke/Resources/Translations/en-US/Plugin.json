@@ -1,0 +1,4 @@
+{
+  "Arke_Description": "Reads the folder Arke is viewing and its open tabs to scope searches to what you are browsing.",
+  "Arke_Path": "arke.exe path (leave blank for automatic discovery)"
+}

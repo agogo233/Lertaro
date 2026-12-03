@@ -38,6 +38,10 @@ Lertaro 既是一款独立的桌面启动器，也支持嵌入各类文件资源
 | **XYplorer** | 支持 | 文件列表区域点击鼠标中键 | 支持 | 专用进程接口通信 |
 | **Files** | 支持 | 文件列表区域点击鼠标中键 | 支持 | Windows UI Automation 现代化自动化接口 |
 | **One Commander** | 支持 | 文件列表区域点击鼠标中键 | 支持 | Windows UI Automation 现代化自动化接口 |
+| **Arke** | 支持 | — | 支持 | 官方 JSON 协议（窗口消息，命令行回退） |
+
+> [!NOTE]
+> Arke 仅支持路径感知：搜索范围跟随 Arke 正在浏览的文件夹，但不会在 Arke 内打开结果，也不提供中键快速导航。
 
 ### Directory Opus 专属集成
 

@@ -38,6 +38,10 @@ For advanced users relying on third-party file managers, Lertaro offers dedicate
 | **XYplorer** | Supported | Middle-click in the file list area | Supported | Dedicated process communication |
 | **Files** | Supported | Middle-click in the file list area | Supported | Windows UI Automation framework |
 | **One Commander** | Supported | Middle-click in the file list area | Supported | Windows UI Automation framework |
+| **Arke** | Supported | — | Supported | Official JSON protocol (window message, command-line fallback) |
+
+> [!NOTE]
+> Arke is path-detection only: the search scope follows the folder Arke is viewing, but results are not opened inside Arke and middle-click Quick Navigation is not available there.
 
 ### Directory Opus Exclusive Integration
 

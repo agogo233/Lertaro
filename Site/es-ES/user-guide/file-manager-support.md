@@ -38,6 +38,10 @@ Para usuarios avanzados que utilicen exploradores de terceros, Lertaro ofrece pl
 | **XYplorer** | Compatible | Clic central en la lista de archivos | Compatible | Comunicación dedicada entre procesos |
 | **Files** | Compatible | Clic central en la lista de archivos | Compatible | Marco Windows UI Automation |
 | **One Commander** | Compatible | Clic central en la lista de archivos | Compatible | Marco Windows UI Automation |
+| **Arke** | Compatible | — | Compatible | Protocolo JSON oficial (mensaje de ventana, con respaldo por línea de comandos) |
+
+> [!NOTE]
+> Arke solo detecta rutas: el alcance de la búsqueda sigue la carpeta que Arke muestra, pero los resultados no se abren dentro de Arke y la navegación rápida con el clic central no está disponible.
 
 ### Integración con Directory Opus
 

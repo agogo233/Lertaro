@@ -38,6 +38,10 @@ Lertaro는 독립형 실행기로 동작하는 동시에 Windows 파일 탐색�
 | **XYplorer** | 지원 | 파일 목록 영역에서 휠클릭 | 지원 | 전용 프로세스 통신 |
 | **Files** | 지원 | 파일 목록 영역에서 휠클릭 | 지원 | Windows UI Automation 프레임워크 |
 | **One Commander** | 지원 | 파일 목록 영역에서 휠클릭 | 지원 | Windows UI Automation 프레임워크 |
+| **Arke** | 지원 | — | 지원 | 공식 JSON 프로토콜(윈도우 메시지, 명령줄 폴백) |
+
+> [!NOTE]
+> Arke는 경로 감지만 지원합니다: 검색 범위는 Arke가 표시 중인 폴더를 따르지만, 결과는 Arke에서 열리지 않으며 마우스 가운데 버튼 빠른 탐색은 사용할 수 없습니다.
 
 ### Directory Opus 전용 연동
 
