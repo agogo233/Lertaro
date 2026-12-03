@@ -21,8 +21,11 @@ internal static class ArkeStateParser
         hwnd = 0;
         if (string.IsNullOrEmpty(raw)) return false;
         var text = raw.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? raw[2..] : raw;
-        return ulong.TryParse(text, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var value)
-            && value <= 0xFFFFFFFFUL && (hwnd = (nint)(int)value, true);
+        if (!ulong.TryParse(text, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var value)
+            || value > 0xFFFFFFFFUL)
+            return false;
+        hwnd = (nint)(int)value;
+        return true;
     }
 
     // Only `folder` locations carry a usable path; home, search, recycle bin and other pages mean "no folder".
@@ -32,7 +35,8 @@ internal static class ArkeStateParser
             || !location.TryGetProperty("kind", out var kind) || kind.GetString() != "folder"
             || !location.TryGetProperty("path", out var path))
             return null;
-        return IsPath(path.GetString());
+        var folder = path.GetString();
+        return IsPath(folder) ? folder : null;
     }
 
     /// <summary>
@@ -60,8 +64,8 @@ internal static class ArkeStateParser
                 || !window.TryGetProperty("hwnd", out var handle)
                 || !TryParseHwnd(handle.GetString(), out var hwnd))
                 continue;
-            foreach (var tab in window.EnumerateArray("tabs"))
-                foreach (var pane in tab.EnumerateArray("panes"))
+            foreach (var tab in EnumerateArray(window, "tabs"))
+                foreach (var pane in EnumerateArray(tab, "panes"))
                 {
                     var path = pane.ValueKind == JsonValueKind.Object && pane.TryGetProperty("location", out var location)
                         ? FolderPath(location)
