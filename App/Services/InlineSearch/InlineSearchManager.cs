@@ -52,7 +52,7 @@ public class InlineSearchManager : IDisposable
             App.HookClient.OnExplorerActivated += (hwnd, title, className, isDesktop) => _explorerTracker.UpdateActiveWindow(hwnd, title, className, isDesktop);
             App.HookClient.OnExplorerDeactivated += () => _explorerTracker.DeactivateWindow();
             App.HookClient.OnPathCaptured += (path, isDesktop, isDialog) => _explorerTracker.UpdatePath(path, isDesktop, isDialog);
-            App.HookClient.OnActiveWindowMoved += () => _explorerTracker.MoveActiveWindow();
+            App.HookClient.OnActiveWindowMoved += () => Application.Current.Dispatcher.BeginInvoke(_explorerTracker.MoveActiveWindow);
             App.HookClient.OnError += msg => _explorerTracker.RaiseErrorExternal(msg);
         }
 
@@ -76,6 +76,8 @@ public class InlineSearchManager : IDisposable
     {
         _explorerTracker.OnExplorerActivated += (hwnd, title, className, isDesktop) => Application.Current.Dispatcher.BeginInvoke(new Action(() =>
             {
+                if (_explorerTracker.ActiveHwnd != hwnd) return;
+                _windowSummon.ObserveHost(hwnd);
                 if (IsInlineSearchActive && _currentHostHwnd == hwnd)
                 {
                     return;
@@ -83,6 +85,7 @@ public class InlineSearchManager : IDisposable
 
                 if (_explorerTracker.IsActiveWindowDialog)
                 {
+                    if (!_windowSummon.AllowsAutomaticSummon(hwnd)) return;
                     CloseInlineSearch("ExplorerActivated (Dialog)");
                     SummonWindow();
                     // The window exists and knows its folder, but the user has not typed yet -- start
@@ -122,7 +125,7 @@ public class InlineSearchManager : IDisposable
                         _window.ViewModel.Search.PerformSearch(_window.SearchBox.SearchText ?? string.Empty);
                     }
                 }
-                else if (_explorerTracker.IsActiveWindowDialog)
+                else if (_explorerTracker.IsActiveWindowDialog && _windowSummon.AllowsAutomaticSummon(_explorerTracker.ActiveHwnd))
                 {
                     SummonWindow();
                 }
@@ -239,6 +242,12 @@ public class InlineSearchManager : IDisposable
         router.Wire();
     }
 
+    internal void DismissFromLogo()
+    {
+        _windowSummon.DismissForHost(_currentHostHwnd);
+        CloseInlineSearch("LogoMiddleClick");
+    }
+
     private void SummonWindow() => _windowSummon.Summon();
 
     public bool IsExecuting { get; set; }
@@ -269,6 +278,7 @@ public class InlineSearchManager : IDisposable
                 LogLevel.Debug);
             if (_explorerTracker.IsExplorerOrDesktopActive) return; // focus bounced back to Explorer/Desktop
             if (fg == self) return; // focus bounced back to the inline window itself
+            _windowSummon.ObserveHost(fg);
             CloseInlineSearch("ExplorerDeactivated");
         };
         timer.Start();

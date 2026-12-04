@@ -55,7 +55,7 @@ jobs:
           # dirs for their native/SQLite deps), so the check must look recursively.
           $names = @(
             'CoreExtensions','AutoCAD','PinyinAlias','DirectoryOpus','TotalCommander','Xyplorer','Xplorer2',
-            'OneCommander','Tessoa','Arke','Files','WebSearch','Translator','AnimeThemes','CuratedThemes','FolderCascader',
+            'OneCommander','Tessoa','Arke','BulkRenameUtility','Files','WebSearch','Translator','AnimeThemes','CuratedThemes','FolderCascader',
             'SystemSettings','ProcessManager','WindowSwitcher','CustomCommands','FileFilters','CustomActions',
             'BrowserData','QuickLookBridge','WinRAR','Bandizip','WPS','SpanishAlias','FlowLauncherBridge',
             'ContentSearch','FileUnlocker','AudioDeviceSelector','Calendar'

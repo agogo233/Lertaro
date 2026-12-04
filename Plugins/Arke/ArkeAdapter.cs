@@ -2,14 +2,14 @@ using Lertaro.PluginSdk.Abstractions.Plugins.WindowAdapters;
 
 namespace Lertaro.Plugins.Arke;
 
-// Path detection only: the adapter tells Lertaro what Arke shows and which folders it has open.
-// Navigation deliberately does not happen: ExecuteItem returns false, LocateItem keeps its false
-// interface default, and NavigateInUserApp stays false. Typing never takes over the Arke window.
-public sealed class ArkeAdapter : IInlineSearchAdapter, IActivePathCollector
+// Path detection only: the collector tells Lertaro what Arke shows and which folders it has open.
+// Inline search / quick nav live in ArkeInlineSearchAdapter; this class is deliberately not an
+// IInlineSearchAdapter so the two do not compete for the same host window. The local window
+// channel (WmQuery fast path + CLI fallback) is used rather than the upstream one.
+public sealed class ArkeAdapter : IActivePathCollector
 {
     public string Name => "arke";
     public string TargetName => Name;
-    public bool IsFileExplorer => true;
 
     // The class name alone is not enough to claim a window (another tool could register "ArkeWindow");
     // the three-argument overload below adds the process name and a live-window check.
@@ -21,22 +21,10 @@ public sealed class ArkeAdapter : IInlineSearchAdapter, IActivePathCollector
         && processName.Equals("arke", StringComparison.OrdinalIgnoreCase)
         && ArkeWindow.From(hwnd) is not null;
 
-    public bool CanTrigger(nint focusedHwnd, string className) => false;
-    public bool CanEnterActionsMode(nint hwnd) => false;
-
-    public bool ExecuteItem(nint hwnd, string path, string searchInput) => false;
-
-    public bool GetDockBounds(nint hwnd, out AdapterRect rect)
-    {
-        rect = default;
-        return false;
-    }
-
-    public string? GetSearchScope(nint hwnd) =>
-        ArkeWindow.From(hwnd) is { } window ? ArkeProtocol.ActiveFolder(window) : null;
-
     public string? TryGetPath(nint activeHwnd, string activeClassName, nint windowHwnd, string windowClassName, string processName) =>
-        GetSearchScope(windowHwnd != 0 ? windowHwnd : activeHwnd);
+        ArkeWindow.From(windowHwnd != 0 ? windowHwnd : activeHwnd) is { } window
+            ? ArkeProtocol.ActiveFolder(window)
+            : null;
 
     public IReadOnlyList<OpenedFolder> GetOpenedFolders() => ArkeProtocol.OpenedFolders();
 }

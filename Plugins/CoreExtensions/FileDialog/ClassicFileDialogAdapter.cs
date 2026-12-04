@@ -20,14 +20,21 @@ public class ClassicFileDialogAdapter : IFileDialogAdapter
         if (FindBreadcrumbParent(hwnd) != IntPtr.Zero)
             return false;
 
-        // Classic file dialog must have the standard file name control (ID 1152 / 0x480 or ID 1148 / 0x47C).
-        // Dialog control IDs are only unique within their own template, not across all of Windows --
-        // an unrelated #32770 dialog (e.g. Registry Editor's Find dialog) can coincidentally reuse one
-        // of these IDs for something else entirely. Also require a combo box, since every classic
-        // GetOpenFileName/GetSaveFileName dialog has at least a "Files of type" combo and a plain
-        // Find/search dialog never does -- two coincidences lining up at once is implausible.
-        var hasFileNameEdit = GetDlgItem(hwnd, 1152) != IntPtr.Zero || GetDlgItem(hwnd, 1148) != IntPtr.Zero;
-        return hasFileNameEdit && FindComboBox(hwnd) != IntPtr.Zero;
+        // Common dialogs reuse IDs: edt1 (1152) is a page-range edit in Print dialogs too.
+        // Require the filename field AND the file-type combo (cmb1), as in the SDK's FileOpen.dlg;
+        // an arbitrary combo could be a printer selector (cmb4). Check classes as well as IDs.
+        var nameCombo = ClassOf(GetDlgItem(hwnd, 1148));
+        var hasFileNameEdit = nameCombo is "ComboBox" or "ComboBoxEx32" or "Edit"
+            || ClassOf(GetDlgItem(hwnd, 1152)) == "Edit";
+        return hasFileNameEdit && ClassOf(GetDlgItem(hwnd, 1136)) is "ComboBox" or "ComboBoxEx32";
+    }
+
+    private static string ClassOf(nint hwnd)
+    {
+        if (hwnd == 0) return string.Empty;
+        var name = new StringBuilder(64);
+        GetClassName(hwnd, name, name.Capacity);
+        return name.ToString();
     }
 
     public string? GetCurrentPath(IntPtr hwnd)
@@ -306,23 +313,6 @@ public class ClassicFileDialogAdapter : IFileDialogAdapter
         return IntPtr.Zero;
     }
 
-
-    private static IntPtr FindComboBox(IntPtr parent)
-    {
-        var combo = FindWindowEx(parent, IntPtr.Zero, "ComboBox", null);
-        if (combo != IntPtr.Zero) return combo;
-        combo = FindWindowEx(parent, IntPtr.Zero, "ComboBoxEx32", null);
-        if (combo != IntPtr.Zero) return combo;
-
-        var child = FindWindowEx(parent, IntPtr.Zero, null, null);
-        while (child != IntPtr.Zero)
-        {
-            var subCombo = FindComboBox(child);
-            if (subCombo != IntPtr.Zero) return subCombo;
-            child = FindWindowEx(parent, child, null, null);
-        }
-        return IntPtr.Zero;
-    }
 
     private static IntPtr FindSubEditBox(IntPtr parent)
     {
