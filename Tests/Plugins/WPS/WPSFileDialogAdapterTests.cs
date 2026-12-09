@@ -25,13 +25,23 @@ public sealed class WPSFileDialogAdapterTests
         Assert.IsFalse(Adapter().CanHandle(IntPtr.Zero, "", "wps"));
 
     [TestMethod]
-    public void TheCurrentPathIsAlwaysUnknown()
+    public void TheCurrentPathOfADeadWindowIsUnknown()
     {
-        // Deliberate, and load-bearing: ExplorerActivePathPoller calls this on every tick while the dialog
-        // is active. Returning null keeps SearchScope at its last value instead of feeding it a guess, and
-        // keeps a cross-process call off a timer. See the remarks on the member itself.
+        // The live dialog answers from its address row, but a dead handle must still come back null without
+        // touching Automation -- the host reads this on its poll path, including while the dialog is closing.
         Assert.IsNull(Adapter().GetCurrentPath(IntPtr.Zero));
         Assert.IsNull(Adapter().GetCurrentPath(new IntPtr(0x1234)));
+    }
+
+    [TestMethod]
+    public void ThePathThrottleReadsAgainForADifferentDialogOrAfterTheInterval()
+    {
+        const int throttle = 1000;
+        var dialog = new IntPtr(0x1000);
+        Assert.IsTrue(WPSFileDialogAdapter.ShouldReadPath(dialog, IntPtr.Zero, 5000, 0, throttle), "a new dialog is always read");
+        Assert.IsFalse(WPSFileDialogAdapter.ShouldReadPath(dialog, dialog, 5999, 5000, throttle), "same dialog inside the interval is not");
+        Assert.IsTrue(WPSFileDialogAdapter.ShouldReadPath(dialog, dialog, 6000, 5000, throttle), "same dialog at the boundary is");
+        Assert.IsTrue(WPSFileDialogAdapter.ShouldReadPath(new IntPtr(0x2000), dialog, 5999, 5000, throttle), "a different dialog is, even inside the interval");
     }
 
     [TestMethod]

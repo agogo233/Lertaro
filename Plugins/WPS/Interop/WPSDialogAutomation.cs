@@ -21,6 +21,8 @@ namespace Lertaro.Plugins.WPS.Interop;
 ///       KcfdFilterWidget             the file-name row, somewhere below it
 ///         ...                        (KcfdComboBox in the builds seen so far, but not relied on)
 ///           QLineEdit                the editor -- or kd::KDTextField, or any Edit control
+///       KcfdLocNavigationLineEdit    the address row's editable form; its Value is the current folder
+///       KcfdFileListView            the file list (KcfdContentWidget in older builds)
 ///
 /// Nothing here reads label or caption text: WPS is localized, and the class names are not.
 /// </remarks>
@@ -165,28 +167,38 @@ internal static class WPSDialogAutomation
         FindWidgetByClassName(dialog, WPSDialogIdentity.FilterWidgetClassName, MaxWidgetDepth);
 
     /// <summary>
-    /// The screen bounds of the widget with this class name, from one attempt and without retrying: the
-    /// host asks for the card's hang points on the positioning path, which runs again every time the
-    /// dialog moves, so a cross-process wait does not belong here.
+    /// The screen bounds of the widget known by one of these class names across WPS builds, from one
+    /// attempt and without retrying: the host asks for the card's hang points on the positioning path, which
+    /// runs again every time the dialog moves, so a cross-process wait does not belong here.
     /// </summary>
-    internal static System.Windows.Rect? TryGetWidgetBounds(IntPtr dialogHwnd, string className)
+    /// <remarks>
+    /// First name with a visible widget wins; a hidden or unmeasurable one falls through to the next name
+    /// instead of giving up, since the older name is exactly the fallback for builds that still use it.
+    /// </remarks>
+    internal static System.Windows.Rect? TryGetWidgetBounds(IntPtr dialogHwnd, string[] classNames)
     {
+        if (classNames == null || classNames.Length == 0)
+            return null;
+
         var dialog = GetDialog(dialogHwnd);
         if (dialog == null)
             return null;
 
-        try
+        foreach (var className in classNames)
         {
-            var widget = FindWidgetByClassName(dialog, className, MaxWidgetDepth);
-            if (widget == null)
-                return null;
-
-            return ToScreenBounds(widget);
+            try
+            {
+                var widget = FindWidgetByClassName(dialog, className, MaxWidgetDepth);
+                var bounds = widget == null ? null : ToScreenBounds(widget);
+                if (bounds != null)
+                    return bounds;
+            }
+            catch (Exception ex) when (IsTransientAutomationFailure(ex))
+            {
+                // This name's lookup failed; the next candidate may still be present in this build.
+            }
         }
-        catch (Exception ex) when (IsTransientAutomationFailure(ex))
-        {
-            return null;
-        }
+        return null;
     }
 
     // An empty rect is what a framework reports for an element it lays out but never shows -- and a rect off
@@ -303,6 +315,38 @@ internal static class WPSDialogAutomation
 
     private static AutomationElement? FindLocationEdit(AutomationElement dialog) =>
         FindWidgetByClassName(dialog, WPSDialogIdentity.LocationEditClassName, MaxWidgetDepth);
+
+    /// <summary>
+    /// The folder the dialog is showing, from the address row's editable field, whose Value is the current
+    /// directory -- measured live in a WPS "另存为" as a full absolute path (the et build showed
+    /// C:\Users\Leco\AppData\Roaming\Kingsoft\office6\templates\et\zh_CN). One attempt, like the bounds probes:
+    /// the caller polls this at a paced rate and already treats null as "no new path".
+    /// </summary>
+    /// <remarks>
+    /// No IsUsable check here, unlike the file-name editor: this only reads a value, and a disabled field
+    /// raises ElementNotEnabledException, which the transient filter below already absorbs.
+    /// </remarks>
+    internal static string? TryGetCurrentPath(IntPtr dialogHwnd)
+    {
+        var dialog = GetDialog(dialogHwnd);
+        if (dialog == null)
+            return null;
+
+        try
+        {
+            var edit = FindLocationEdit(dialog);
+            if (edit == null || !edit.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern)
+                || pattern is not ValuePattern valuePattern)
+                return null;
+
+            var value = valuePattern.Current.Value;
+            return string.IsNullOrWhiteSpace(value) ? null : value;
+        }
+        catch (Exception ex) when (IsTransientAutomationFailure(ex))
+        {
+            return null;
+        }
+    }
 
     private static System.Windows.Rect? TryBoundsOf(AutomationElement dialog, string className)
     {

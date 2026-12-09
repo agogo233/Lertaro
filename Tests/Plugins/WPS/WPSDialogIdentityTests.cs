@@ -109,6 +109,24 @@ public sealed class WPSDialogIdentityTests
     }
 
     [TestMethod]
+    public void TheFileListIsFoundUnderEitherBuildsClassName()
+    {
+        // Measured off a live WPS "另存为" (both 文字 and 表格, 2026-12): the file list is KcfdFileListView;
+        // older builds called it KcfdContentWidget and that name is kept as the fallback. Specific first.
+        Assert.AreEqual("KcfdFileListView", WPSDialogIdentity.FileListAreaClassNames[0]);
+        Assert.IsTrue(WPSDialogIdentity.FileListAreaClassNames.Contains("KcfdContentWidget"));
+    }
+
+    [TestMethod]
+    public void TheFileNameEditorIsFoundInBothKnownBuilds()
+    {
+        // The live "另存为" filename box is a kd::KDTextField (inside a KcfdComboBox); older builds used
+        // Qt's own QLineEdit. Both have to stay in the list or one build's dialog goes undriven.
+        Assert.IsTrue(WPSDialogIdentity.EditorClassNames.Contains("kd::KDTextField"));
+        Assert.IsTrue(WPSDialogIdentity.EditorClassNames.Contains("QLineEdit"));
+    }
+
+    [TestMethod]
     public void TheWin32PreFilterAcceptsEveryFormOfTheQtWindowClass()
     {
         // Digits vary with the Qt build, and Sandboxie prefixes the whole class with "Sandbox:BoxName:"

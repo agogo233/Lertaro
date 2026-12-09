@@ -21,11 +21,16 @@ internal static class WPSDialogIdentity
     internal const string FilterWidgetClassName = "KcfdFilterWidget";
 
     /// <summary>
-    /// Everything the browsing happens in: the column header plus the file list, between the toolbars above
-    /// and the file-name row below. The inline card's top-right corner lines up with this when it has to lie
-    /// over the dialog -- the same edge it uses inside a file manager's own window.
+    /// Everything the browsing happens in: the file list between the toolbars above and the file-name row
+    /// below. The inline card's top-right corner lines up with this when it has to lie over the dialog -- the
+    /// same edge it uses inside a file manager's own window.
     /// </summary>
-    internal const string FileListAreaClassName = "KcfdContentWidget";
+    /// <remarks>
+    /// Two names because the widget was renamed between WPS builds. The first is what a live "另存为"
+    /// reports (measured: {557,305,1684,893}), so it wins; the second is the older name kept for builds that
+    /// still use it, the same multi-build candidate pattern as <see cref="EditorClassNames"/>.
+    /// </remarks>
+    internal static readonly string[] FileListAreaClassNames = { "KcfdFileListView", "KcfdContentWidget" };
 
     /// <summary>
     /// The empty strip at the right end of the address row, and the row's editable form. Verified against a

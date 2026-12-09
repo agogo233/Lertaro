@@ -66,17 +66,60 @@ public class WPSFileDialogAdapter : IFileDialogAdapter
     }
 
     /// <summary>
-    /// Always null: this dialog does not report the folder it is showing.
+    /// How often this adapter is willing to reach into UI Automation for the address row on the poll path.
     /// </summary>
     /// <remarks>
-    /// Not an omission. The dialog has no control that reliably holds the current folder as text across
-    /// WPS versions -- the file-name box holds what the user typed, not where the view is -- and Listary's
-    /// own WPS plugin declares the same by setting IsOpenedFolderProvider to false. Returning null leaves
-    /// SearchScope at whatever it was rather than feeding it a guess, and it keeps this method free: it is
-    /// the one member here that ExplorerActivePathPoller calls on every single tick while the dialog is
-    /// active, so reaching into UI Automation from it would put a cross-process call on a timer.
+    /// The address row changes only when the user navigates, so a one-second answer is fresh enough for a
+    /// search scope. This caps the cost at one cross-process Automation read a second per dialog even though
+    /// the host polls on demand. The host wraps its poll-core call in a 2s STA budget and a read floor, but
+    /// the floor covers that one call site only -- dialog classification reaches GetCurrentPath too -- and a
+    /// budget bounds one read's duration, not how often reads start.
+    /// ponytail: if WPS ever exposes a path-change event, replace this poll with that event.
     /// </remarks>
-    public string? GetCurrentPath(IntPtr hwnd) => null;
+    private const int PathReadThrottleMs = 1000;
+
+    private IntPtr _pathHwnd;
+    private long _pathReadAt;
+    private string? _cachedPath;
+    private readonly object _pathLock = new();
+
+    /// <summary>
+    /// The folder the dialog is showing, read from the address row's editable field.
+    /// </summary>
+    /// <remarks>
+    /// Measured live: WPS's "另存为" keeps the current directory as a full absolute path in the Value of
+    /// KcfdLocNavigationLineEdit, so the older premise that this dialog reports no folder was wrong for the
+    /// builds in use. Folder-picking dialogs whose row has not been clicked yet have no such field: they
+    /// answer null and the host keeps the last path, which is the honest answer there too.
+    /// </remarks>
+    public string? GetCurrentPath(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero)
+            return null;
+
+        // The host reaches this from more than one place (the poll core and dialog classification), on
+        // separate STA workers. The throttle triple has to be read and written as one, or a concurrent
+        // pair can spend the read budget twice and cache a path from a call that lost the race.
+        lock (_pathLock)
+        {
+            var now = Environment.TickCount64;
+            if (!ShouldReadPath(hwnd, _pathHwnd, now, _pathReadAt, PathReadThrottleMs))
+                return _cachedPath;
+
+            var path = WPSDialogAutomation.TryGetCurrentPath(hwnd);
+            _pathHwnd = hwnd;
+            _pathReadAt = Environment.TickCount64;
+            _cachedPath = path;
+            return path;
+        }
+    }
+
+    /// <summary>
+    /// Whether the throttle allows a fresh read: a new dialog always does, the same one only after the
+    /// interval. Pure so the timing rule can be tested without a live dialog.
+    /// </summary>
+    internal static bool ShouldReadPath(IntPtr hwnd, IntPtr cachedHwnd, long now, long lastReadAt, int throttleMs) =>
+        hwnd != cachedHwnd || now - lastReadAt >= throttleMs;
 
     /// <summary>
     /// Puts the path where this dialog can read it and commits it: into the file-name box of an Open/Save
@@ -159,7 +202,7 @@ public class WPSFileDialogAdapter : IFileDialogAdapter
     /// </summary>
     public bool TryGetFileListBounds(IntPtr hwnd, out AdapterRect bounds) =>
         TryGetAnchored(hwnd, _fileList,
-            h => WPSDialogAutomation.TryGetWidgetBounds(h, WPSDialogIdentity.FileListAreaClassName), out bounds);
+            h => WPSDialogAutomation.TryGetWidgetBounds(h, WPSDialogIdentity.FileListAreaClassNames), out bounds);
 
     private readonly MeasuredRect _targetField = new(), _fileList = new();
 
