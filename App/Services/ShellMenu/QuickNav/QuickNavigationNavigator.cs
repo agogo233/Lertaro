@@ -47,11 +47,19 @@ public static class QuickNavigationNavigator
             var dialogTarget = isDir ? path : Path.GetDirectoryName(path);
             if (string.IsNullOrEmpty(dialogTarget)) return;
 
+            // Same foreground-lock handoff the favorites hotkey and the card's Enter use: the menu was the
+            // foreground window when the item was clicked, and the guarded adapters refuse a navigation
+            // whose foreground hand-off has not landed. restoreFocus=true puts the restore and the
+            // navigation on the same Hook worker, in order -- no race (see FileDialogCommandHandler.Navigate).
+            if (App.HookClient is { IsConnected: true } hookClient && hookClient.ServiceProcessId != 0)
+                Views.InlineSearchWindow.Helpers.InlineSearchNavigator.AllowSetForegroundWindow(hookClient.ServiceProcessId);
+
             App.HookClient?.SendMessage(new IpcMessage
             {
                 Id = IpcMessageId.NavigateDialog,
                 Hwnd = trigger.DialogHwnd.ToInt64(),
-                StringVal1 = dialogTarget
+                StringVal1 = dialogTarget,
+                BoolVal = true // Restore focus before navigating, on the same Hook worker.
             });
             return;
         }

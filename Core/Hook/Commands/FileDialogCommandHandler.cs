@@ -10,6 +10,12 @@ namespace Lertaro.Core.Hook.Commands;
 // sharing the HWND-to-adapter lookup.
 internal static class FileDialogCommandHandler
 {
+    // SetForegroundWindow does not land synchronously with the call that asked for it, so a guarded
+    // NavigateTo would refuse a navigation whose foreground hand-off has not settled yet. This is the
+    // same problem -- and the same cadence -- the App process already polls for before showing the
+    // Quick Navigation menu (InlineSearchWindowQuickNavWiring.ShowQuickNavWhenDialogForeground).
+    internal static readonly TimeSpan ForegroundHandoffTimeout = TimeSpan.FromMilliseconds(600);
+
     public static void HandleNavigateDialog(HookProcess process, IpcMessage msg)
     {
         var dialogHwnd = (IntPtr)msg.Hwnd;
@@ -28,7 +34,7 @@ internal static class FileDialogCommandHandler
                 // while the dialog (or its owned inline card) is still in front, never over another app.
                 if (ResolveAdapter(process, dialogHwnd) is { } adapter)
                 {
-                    if (msg.BoolVal && !IsForegroundDialogOrOwnedWindow(dialogHwnd))
+                    if (msg.BoolVal && !IsForegroundDialogOrOwnedWindow(dialogHwnd, process))
                     {
                         // Its own line, because refusing here drops the navigation the user just asked for with
                         // nothing on screen to explain it.
@@ -57,12 +63,33 @@ internal static class FileDialogCommandHandler
         });
     }
 
-    private static bool IsForegroundDialogOrOwnedWindow(IntPtr dialogHwnd)
+    private static bool IsForegroundDialogOrOwnedWindow(IntPtr dialogHwnd, HookProcess? process = null) =>
+        IsForegroundDialogOrOwnedWindowForTests(dialogHwnd, process);
+
+    // Test seam: the live foreground read is substituted; the walk and the App-pid allowance are real.
+    internal static bool IsForegroundDialogOrOwnedWindowForTests(IntPtr dialogHwnd, HookProcess? process,
+        Func<IntPtr>? foregroundWindow = null,
+        Func<IntPtr, uint>? getWindowThreadProcessId = null)
     {
-        var foreground = ExplorerNativeHooks.GetForegroundWindow();
+        var foreground = (foregroundWindow ?? ExplorerNativeHooks.GetForegroundWindow)();
         while (foreground != IntPtr.Zero)
         {
             if (foreground == dialogHwnd) return true;
+            // The card that initiates navigation belongs to the App process. When that card (or the
+            // Quick Navigation menu, also an App window) is the foreground, the guard must accept the
+            // hand-off -- this is the "or its owned inline card" half of the guard's own comment, which
+            // a parent walk alone cannot see across the process boundary.
+            if (process?.AppProcessId is { } appPid && appPid != 0)
+            {
+                try
+                {
+                    var fgPid = getWindowThreadProcessId != null
+                        ? getWindowThreadProcessId(foreground)
+                        : ExplorerNativeHooks.GetWindowThreadProcessId(foreground, out var livePid) == 0 ? 0 : livePid;
+                    if (fgPid == appPid) return true;
+                }
+                catch { }
+            }
             foreground = ExplorerNativeHooks.GetParent(foreground);
         }
         return false;
@@ -72,11 +99,30 @@ internal static class FileDialogCommandHandler
     // same work item, before filling the path: separate IPC requests would race on pool threads.
     // The adapter's existing foreground check still decides whether its delayed Enter is safe.
     internal static bool Navigate(IFileDialogAdapter adapter, IntPtr dialogHwnd, string path, bool restoreFocus,
-        Func<IntPtr>? foregroundWindow = null)
+        Func<IntPtr>? foregroundWindow = null, TimeSpan? foregroundHandoffTimeout = null)
     {
-        if (restoreFocus && (!adapter.RestoreFocus(dialogHwnd)
-            || (foregroundWindow ?? ExplorerNativeHooks.GetForegroundWindow)() != dialogHwnd)) return false;
+        if (restoreFocus)
+        {
+            if (!adapter.RestoreFocus(dialogHwnd)) return false;
+            if (!WaitForForeground(dialogHwnd, foregroundWindow, foregroundHandoffTimeout)) return false;
+        }
         return adapter.NavigateTo(dialogHwnd, path);
+    }
+
+    // Belt-and-suspenders: SetForegroundWindow is asynchronous. Wait for the dialog to report as
+    // foreground before moving on, bounded (default 600ms). Mirrors the same polling cadence the App
+    // process already uses for the same problem
+    // (InlineSearchWindowQuickNavWiring.ShowQuickNavWhenDialogForeground, 10ms/200ms).
+    private static bool WaitForForeground(IntPtr dialogHwnd, Func<IntPtr>? foregroundWindow, TimeSpan? timeout = null)
+    {
+        var getFg = foregroundWindow ?? ExplorerNativeHooks.GetForegroundWindow;
+        var deadline = Environment.TickCount64 + (long)(timeout ?? ForegroundHandoffTimeout).TotalMilliseconds;
+        while (Environment.TickCount64 < deadline)
+        {
+            if (getFg() == dialogHwnd) return true;
+            Thread.Sleep(10);
+        }
+        return getFg() == dialogHwnd;
     }
 
     /// <summary>
