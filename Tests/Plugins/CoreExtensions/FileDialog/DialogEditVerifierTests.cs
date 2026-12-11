@@ -48,6 +48,17 @@ public sealed class DialogEditVerifierTests
         }
     }
 
+    // A destroyed control answers nothing, so the read's single bounded retry must also give up cleanly:
+    // null and no throw, not a crash or a hang on the way.
+    [TestMethod]
+    public void AControlThatIsGoneGivesUpAfterTheRetry()
+    {
+        var edit = CreateEdit(IntPtr.Zero);
+        DestroyWindow(edit);
+
+        Assert.IsNull(DialogEditVerifier.ReadText(edit));
+    }
+
     // The navigation the change is meant to keep working: a dialog whose name field takes the path must still
     // be reported as navigated, or every ordinary Open/Save would start looking like a failure.
     [TestMethod]

@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using Lertaro.PluginSdk;
 
 namespace Lertaro.Plugins.CoreExtensions.FileDialog;
 
@@ -20,14 +21,35 @@ internal static class DialogEditVerifier
     /// <summary>The control's current text, or null when it did not answer.</summary>
     public static string? ReadText(IntPtr edit)
     {
+        // A dialog that shares its message pump with a render loop (GPUI apps such as quiet-md) can miss the
+        // first answer window, so one bounded retry after a beat. Each failed attempt is logged with its
+        // win32 error; a dialog that recovers during the retry stays quiet on that read.
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            if (attempt > 0) Thread.Sleep(150);
+            var text = ReadTextOnce(edit);
+            if (text != null) return text;
+        }
+        return null;
+    }
+
+    private static string? ReadTextOnce(IntPtr edit)
+    {
         // WM_GETTEXT is marshalled by user32 itself, so the buffer stays in this process -- the opposite of
         // the app-private WM_USER+N messages, which need one allocated in the target.
         for (var capacity = 1024; capacity <= 65536; capacity *= 2)
         {
             var buffer = new StringBuilder(capacity);
-            if (SendMessageTimeout(edit, WM_GETTEXT, capacity, buffer, SMTO_ABORTIFHUNG, 200, out var length) == 0)
+            var result = SendMessageTimeout(edit, WM_GETTEXT, capacity, buffer, SMTO_ABORTIFHUNG, 600, out _);
+            if (result == 0)
+            {
+                // 1460 (ERROR_TIMEOUT) is the 600ms budget running out; any other code means the thread did
+                // not answer at all. Either way the caller gets no answer, and now with the reason named.
+                Logger.Log($"[DialogEditVerifier] WM_GETTEXT to 0x{edit.ToInt64():x} gave up "
+                    + $"(win32 error {Marshal.GetLastWin32Error()}).", LogLevel.Warn);
                 return null;
-            if (length < capacity - 1) return buffer.ToString().TrimEnd('\0');
+            }
+            if (result < capacity - 1) return buffer.ToString().TrimEnd('\0');
         }
         return null;
     }
