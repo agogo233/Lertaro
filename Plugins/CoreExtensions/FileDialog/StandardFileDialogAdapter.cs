@@ -1,6 +1,7 @@
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using Lertaro.PluginSdk;
 using Lertaro.PluginSdk.Services;
 using Lertaro.PluginSdk.Helpers;
 using Lertaro.PluginSdk.Abstractions.Plugins.WindowAdapters;
@@ -121,14 +122,29 @@ public class StandardFileDialogAdapter : IFileDialogAdapter
     // to its caller, rather than reporting success before the delayed operation has even started.
     internal bool NavigateTo(IntPtr hwnd, string targetPath, Action waitForEdit, Func<IntPtr> foregroundWindow)
     {
-        if (!Monitor.TryEnter(_navigationGate)) return false;
+        if (!Monitor.TryEnter(_navigationGate))
+        {
+            Logger.Log($"[StandardFileDialogAdapter] Navigation to '{targetPath}' refused: a previous navigation "
+                + "still owns 0x{hwnd.ToInt64():x}.", LogLevel.Warn);
+            return false;
+        }
         try
         {
-            if (!DialogEditVerifier.IsDialogForeground(hwnd, foregroundWindow)) return false;
+            if (!DialogEditVerifier.IsDialogForeground(hwnd, foregroundWindow))
+            {
+                Logger.Log($"[StandardFileDialogAdapter] Navigation to '{targetPath}' refused: 0x{hwnd.ToInt64():x} "
+                    + "is no longer the foreground (walked past its owned card).", LogLevel.Warn);
+                return false;
+            }
             if (DialogEditVerifier.Matches(GetCurrentPath(hwnd), targetPath)) return true;
             var name = FindNameEdit(hwnd);
             var folder = Path.EndsInDirectorySeparator(targetPath) || Directory.Exists(targetPath);
-            if (!folder && !File.Exists(targetPath)) return false;
+            if (!folder && !File.Exists(targetPath))
+            {
+                Logger.Log($"[StandardFileDialogAdapter] Navigation refused: '{targetPath}' is neither a folder nor "
+                    + "a file on this machine.", LogLevel.Warn);
+                return false;
+            }
             return StandardDialogNavigation.Navigate(hwnd, name, targetPath, folder, waitForEdit,
                 foregroundWindow, GetCurrentPath);
         }

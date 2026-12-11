@@ -103,8 +103,18 @@ internal static class FileDialogCommandHandler
     {
         if (restoreFocus)
         {
-            if (!adapter.RestoreFocus(dialogHwnd)) return false;
-            if (!WaitForForeground(dialogHwnd, foregroundWindow, foregroundHandoffTimeout)) return false;
+            if (!adapter.RestoreFocus(dialogHwnd))
+            {
+                Logger.Log($"[FileDialogCommandHandler] RestoreFocus refused 0x{dialogHwnd:x} '{path}'."
+                    + " No name field to focus, or handing focus back to it failed.", LogLevel.Warn);
+                return false;
+            }
+            if (!WaitForForeground(dialogHwnd, foregroundWindow, foregroundHandoffTimeout))
+            {
+                Logger.Log($"[FileDialogCommandHandler] Foreground hand-off to 0x{dialogHwnd:x} did not settle within "
+                    + $"{(foregroundHandoffTimeout ?? ForegroundHandoffTimeout).TotalMilliseconds:0}ms; '{path}' not written.", LogLevel.Warn);
+                return false;
+            }
         }
         return adapter.NavigateTo(dialogHwnd, path);
     }

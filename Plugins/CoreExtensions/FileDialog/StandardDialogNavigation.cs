@@ -11,7 +11,12 @@ internal static class StandardDialogNavigation
         Func<nint> foreground, Func<nint, string?> currentPath)
     {
         var original = name == 0 ? null : DialogEditVerifier.ReadText(name);
-        if (name != 0 && original == null) return false;
+        if (name != 0 && original == null)
+        {
+            Logger.Log($"[StandardDialogNavigation] Refused to navigate: the name field 0x{name.ToInt64():x} of "
+                + "0x{dialog.ToInt64():x} did not answer WM_GETTEXT; its thread may be busy or hung.", LogLevel.Warn);
+            return false;
+        }
 
         bool Active() => DialogEditVerifier.IsDialogForeground(dialog, foreground);
         bool Arrived() => DialogEditVerifier.Matches(currentPath(dialog), path);
@@ -25,39 +30,91 @@ internal static class StandardDialogNavigation
                 nint AddressEdit() => StandardFileDialogAdapter.FindDescendantByClass(band, "Edit");
                 if (!IsWindowVisible(AddressEdit()))
                 {
-                    if (!Active() || !PostKey(dialog, 0x73)) return false; // F4 opens the address box.
-                    if (!WaitFor(() => IsWindowVisible(AddressEdit()), Active, 500)) return false;
+                    if (!Active() || !PostKey(dialog, 0x73))
+                    {
+                        Logger.Log($"[StandardDialogNavigation] Refused to navigate: 0x{dialog.ToInt64():x} lost the "
+                            + "foreground or would not accept the F4 that opens the address box.", LogLevel.Warn);
+                        return false;
+                    }
+                    if (!WaitFor(() => IsWindowVisible(AddressEdit()), Active, 500))
+                    {
+                        Logger.Log($"[StandardDialogNavigation] Refused to navigate: the address box of "
+                            + "0x{dialog.ToInt64():x} never opened after F4.", LogLevel.Warn);
+                        return false;
+                    }
                 }
                 var edit = AddressEdit();
-                if (edit == 0 || !IsChild(dialog, edit) || !Active() || !NamePreserved()) return false;
+                if (edit == 0 || !IsChild(dialog, edit) || !Active() || !NamePreserved())
+                {
+                    Logger.Log($"[StandardDialogNavigation] Refused to navigate: the address edit of "
+                        + "0x{dialog.ToInt64():x} is unusable or the name field changed while waiting.", LogLevel.Warn);
+                    return false;
+                }
                 // Keep directory intent even if a network path disappears before the dialog reads it.
                 var address = Path.EndsInDirectorySeparator(path) ? path : path + '\\';
                 if (!SetText(edit, address) || !DialogEditVerifier.CanSubmit(dialog, edit, address, foreground)
-                    || !IsWindowVisible(edit) || !PostKey(edit, 13)) return false;
-                return WaitFor(Arrived, Active, 2500) && NamePreserved();
+                    || !IsWindowVisible(edit) || !PostKey(edit, 13))
+                {
+                    Logger.Log($"[StandardDialogNavigation] Refused to navigate: the address box of "
+                        + "0x{dialog.ToInt64():x} did not take '{address}'.", LogLevel.Warn);
+                    return false;
+                }
+                if (!WaitFor(Arrived, Active, 2500) || !NamePreserved())
+                {
+                    Logger.Log($"[StandardDialogNavigation] Refused to navigate: 0x{dialog.ToInt64():x} never reached "
+                        + "'{path}', or the name field changed while it did.", LogLevel.Warn);
+                    return false;
+                }
+                return true;
             }
         }
 
-        if (name == 0 || original == null || !Active() || !NamePreserved()) return false;
+        if (name == 0 || original == null || !Active() || !NamePreserved())
+        {
+            Logger.Log($"[StandardDialogNavigation] Refused to navigate: the name field of 0x{dialog.ToInt64():x} "
+                + "cannot take '{path}' (no field, no foreground, or its text changed).", LogLevel.Warn);
+            return false;
+        }
         var value = folder && !Path.EndsInDirectorySeparator(path) ? path + '\\' : path;
         if (!Send(name, 0x00B0, 0, 0, out var selection)) return false; // EM_GETSEL
-        if (!SetText(name, value)) return false;
+        if (!SetText(name, value))
+        {
+            Logger.Log($"[StandardDialogNavigation] Refused to navigate: the name field of 0x{dialog.ToInt64():x} "
+                + "did not take '{value}'.", LogLevel.Warn);
+            return false;
+        }
         var restore = folder;
         try
         {
             waitForEdit();
-            if (!DialogEditVerifier.CanSubmit(dialog, name, value, foreground)) return false;
+            if (!DialogEditVerifier.CanSubmit(dialog, name, value, foreground))
+            {
+                Logger.Log($"[StandardDialogNavigation] Refused to navigate: 0x{dialog.ToInt64():x} does not hold "
+                    + "'{value}' in its name field anymore.", LogLevel.Warn);
+                return false;
+            }
             if (!folder)
             {
                 // The modal dialog routes Return through its focused control.
                 if (!Send(dialog, 0x0028, name, 1, out _)) return false; // WM_NEXTDLGCTL
-                return DialogEditVerifier.CanSubmit(dialog, name, value, foreground) && PostKey(name, 13);
+                if (!DialogEditVerifier.CanSubmit(dialog, name, value, foreground) || !PostKey(name, 13))
+                {
+                    Logger.Log($"[StandardDialogNavigation] Refused to navigate: the Enter for '{value}' never "
+                        + "left the name field of 0x{dialog.ToInt64():x}.", LogLevel.Warn);
+                    return false;
+                }
+                return true;
             }
 
             // Deliver the directory submission synchronously. A queued Enter could arrive after
             // cleanup and submit the restored document name. A timed-out delivery is indeterminate.
             restore = false;
-            if (!Send(dialog, 0x0111, 1, 0, out _)) return false; // WM_COMMAND, IDOK
+            if (!Send(dialog, 0x0111, 1, 0, out _))
+            {
+                Logger.Log($"[StandardDialogNavigation] Refused to navigate: 0x{dialog.ToInt64():x} would not "
+                    + "accept the IDOK that commits '{path}'.", LogLevel.Warn);
+                return false;
+            }
             restore = true;
             if (!WaitFor(Arrived, Active, 2500)) return false;
         }
