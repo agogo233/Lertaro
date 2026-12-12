@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using Lertaro.PluginSdk.Registries;
 
@@ -34,6 +35,8 @@ internal static class FileDialogCommandHandler
                 // while the dialog (or its owned inline card) is still in front, never over another app.
                 if (ResolveAdapter(process, dialogHwnd) is { } adapter)
                 {
+                    Logger.Log($"[FileDialogCommandHandler] Guard for 0x{dialogHwnd.ToInt64():x}: "
+                        + $"fg={DescribeForeground()}.", LogLevel.Debug);
                     if (msg.BoolVal && !IsForegroundDialogOrOwnedWindow(dialogHwnd, process))
                     {
                         // Its own line, because refusing here drops the navigation the user just asked for with
@@ -116,6 +119,8 @@ internal static class FileDialogCommandHandler
                 return false;
             }
         }
+        Logger.Log($"[FileDialogCommandHandler] NavigateTo entry for 0x{dialogHwnd.ToInt64():x}: "
+            + $"fg={DescribeForeground()}.", LogLevel.Debug);
         return adapter.NavigateTo(dialogHwnd, path);
     }
 
@@ -177,7 +182,9 @@ internal static class FileDialogCommandHandler
         try
         {
             if (!Navigate(adapter, dialogHwnd, path, restoreFocus))
-                Logger.Log($"[FileDialogCommandHandler] Adapter {adapter.GetType().Name} declined to navigate 0x{dialogHwnd:x} to '{path}'.", LogLevel.Warn);
+                Logger.Log($"[FileDialogCommandHandler] Adapter {adapter.GetType().Name} declined to navigate "
+                    + $"0x{dialogHwnd.ToInt64():x} to '{path}' (dialog enabled={IsWindowEnabled(dialogHwnd)}, "
+                    + $"fg={DescribeForeground()}).", LogLevel.Warn);
         }
         catch (Exception ex)
         {
@@ -247,4 +254,31 @@ internal static class FileDialogCommandHandler
     }
 
     private static IFileDialogAdapter? ResolveAdapter(HookProcess process, IntPtr hwnd) => ResolveAdapter(process.ExplorerTracker, hwnd);
+
+    // The three-point trace behind the parentless/non-activating-dialog investigation (2026-12): naming the
+    // exact window that holds the foreground at the guard, at the adapter's entry, and at the decline names
+    // the party that pulls the foreground away from a dialog the hand-off just reached. Without it the only
+    // fact on record is "the walk lost" -- not which window beat the hand-off, nor whether the dialog itself
+    // was even enabled while it did.
+    private static string DescribeForeground()
+    {
+        var foreground = ExplorerNativeHooks.GetForegroundWindow();
+        if (foreground == IntPtr.Zero) return "0x0 (no foreground window)";
+
+        var sbClass = new StringBuilder(256);
+        ExplorerNativeHooks.GetClassName(foreground, sbClass, sbClass.Capacity);
+        var pid = ExplorerNativeHooks.GetWindowThreadProcessId(foreground, out var processId) == 0 ? 0u : processId;
+        var processName = "?";
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById((int)pid);
+            processName = process.ProcessName;
+        }
+        catch { }
+        return $"0x{foreground.ToInt64():x} class='{sbClass}' pid={pid} ({processName})";
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowEnabled(IntPtr hWnd);
 }
