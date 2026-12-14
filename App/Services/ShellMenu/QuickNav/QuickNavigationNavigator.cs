@@ -54,6 +54,14 @@ public static class QuickNavigationNavigator
             if (App.HookClient is { IsConnected: true } hookClient && hookClient.ServiceProcessId != 0)
                 Views.InlineSearchWindow.Helpers.InlineSearchNavigator.AllowSetForegroundWindow(hookClient.ServiceProcessId);
 
+            // Whoever steals returns: the menu's teardown (the helper window's Hide and its park) hands the
+            // activation to one of our OWN windows, and this callback only runs after all of it -- WPF runs
+            // it at Background priority, below the menu's own close work. The guarded NavigateTo on the Hook
+            // side then sees our window as the foreground and refuses a navigation the user just asked for.
+            // Hand the foreground back to the dialog while the App still owns it; the Set is asynchronous,
+            // and the hook's own RestoreFocus + WaitForForeground absorbs whatever lag remains.
+            InlineSearchWindowNativeMethods.SetForegroundWindow(trigger.DialogHwnd);
+
             App.HookClient?.SendMessage(new IpcMessage
             {
                 Id = IpcMessageId.NavigateDialog,
