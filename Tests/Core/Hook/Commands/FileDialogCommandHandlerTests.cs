@@ -98,40 +98,86 @@ public sealed class FileDialogCommandHandlerTests
     }
 
     [TestMethod]
+    public void Navigate_ForegroundStolenAfterHandoff_ReGrabsAndNavigates()
+    {
+        // The Quick Navigation menu's close lands its activation hand-back AFTER the first hand-off
+        // settled: the read right before NavigateTo sees a different window again. The re-grab must put
+        // the dialog back and wait for it before writing the path.
+        var adapter = new RecordingAdapter();
+        var reads = 0;
+        var grabs = 0;
+        // read 1: the first settle. read 2: the steal. read 3: the settle the re-grab waited for.
+        Func<IntPtr> stolenForeground = () => ++reads switch { 1 => Dialog, 2 => new IntPtr(99), _ => Dialog };
+
+        Assert.IsTrue(FileDialogCommandHandler.Navigate(adapter, Dialog, Folder, true, stolenForeground,
+            foregroundHandoffTimeout: TimeSpan.FromMilliseconds(500), setForegroundWindow: _ => grabs++));
+
+        CollectionAssert.AreEqual(new[] { "focus", "navigate" }, adapter.Calls);
+        Assert.AreEqual(Folder, adapter.Path);
+        Assert.AreEqual(1, grabs, "The stolen hand-off must trigger exactly one re-grab.");
+    }
+
+    [TestMethod]
+    public void Navigate_ForegroundHeld_DoesNotReGrab()
+    {
+        // Nothing stole the foreground after the hand-off settled: the re-grab path must stay cold, so a
+        // well-behaved navigation costs one extra foreground read and no SetForegroundWindow of its own.
+        var adapter = new RecordingAdapter();
+        var grabs = 0;
+
+        Assert.IsTrue(FileDialogCommandHandler.Navigate(adapter, Dialog, Folder, true, () => Dialog,
+            TimeSpan.FromMilliseconds(500), _ => grabs++));
+
+        CollectionAssert.AreEqual(new[] { "focus", "navigate" }, adapter.Calls);
+        Assert.AreEqual(0, grabs, "No steal, no re-grab.");
+    }
+
+    [TestMethod]
+    public void Navigate_ReGrabStillLoses_Refuses()
+    {
+        // Even the second wait times out: the navigation is refused rather than written into a window
+        // the user is not looking at -- the same refusal the first wait produces.
+        var adapter = new RecordingAdapter();
+        var reads = 0;
+        var grabs = 0;
+        Func<IntPtr> stubbornForeground = () => ++reads == 1 ? Dialog : new IntPtr(99);
+
+        Assert.IsFalse(FileDialogCommandHandler.Navigate(adapter, Dialog, Folder, true, stubbornForeground,
+            TimeSpan.FromMilliseconds(60), _ => grabs++));
+
+        CollectionAssert.AreEqual(new[] { "focus" }, adapter.Calls);
+        Assert.AreEqual(1, grabs);
+    }
+
+    [TestMethod]
     public void IsForegroundDialogOrOwnedWindow_AppWindowInFront_IsAccepted()
     {
         // The card that initiates the navigation belongs to the App process; at the instant the message
         // arrives, that card is the foreground window. The guard must accept it -- the comment on the
         // guard itself says "the dialog (or its owned inline card) is still in front".
-        Assert.IsTrue(InvokeIsForegroundDialogOrOwnedWindow(new HookProcessDouble(7), new IntPtr(7), fgPid: 7));
+        Assert.IsTrue(InvokeIsForegroundDialogOrOwnedWindow(appPid: 7, foreground: new IntPtr(7), fgPid: 7));
     }
 
     [TestMethod]
     public void IsForegroundDialogOrOwnedWindow_UnrelatedAppInFront_IsRefused()
     {
-        Assert.IsFalse(InvokeIsForegroundDialogOrOwnedWindow(new HookProcessDouble(7), new IntPtr(8), fgPid: 8));
+        Assert.IsFalse(InvokeIsForegroundDialogOrOwnedWindow(appPid: 7, foreground: new IntPtr(8), fgPid: 8));
     }
 
     [TestMethod]
     public void IsForegroundDialogOrOwnedWindow_DialogItselfInFront_IsAccepted()
     {
         // The walk accepts as soon as the foreground IS the dialog, before any pid comparison.
-        Assert.IsTrue(InvokeIsForegroundDialogOrOwnedWindow(new HookProcessDouble(7), Dialog, fgPid: 999));
+        Assert.IsTrue(InvokeIsForegroundDialogOrOwnedWindow(appPid: 999, foreground: Dialog, fgPid: 999));
     }
 
     // The guard's owner walk needs real windows; only the App-pid allowance and the dialog
     // short-circuit are testable without a window station. The live foreground read is substituted,
     // the walk and the pid comparison are the real code. fgPid is the return value of
     // GetWindowThreadProcessId for the foreground window (not GetParent -- no real windows here).
-    private static bool InvokeIsForegroundDialogOrOwnedWindow(HookProcessDouble process, IntPtr foreground, uint fgPid)
-        => FileDialogCommandHandler.IsForegroundDialogOrOwnedWindowForTests(Dialog, process, () => foreground,
-            getWindowPid: _ => fgPid);
-
-    private sealed class HookProcessDouble
-    {
-        public uint AppProcessId { get; }
-        public HookProcessDouble(uint appPid) => AppProcessId = appPid;
-    }
+    private static bool InvokeIsForegroundDialogOrOwnedWindow(uint appPid, IntPtr foreground, uint fgPid)
+        => FileDialogCommandHandler.IsForegroundDialogOrOwnedWindowForTests(Dialog, appPid, () => foreground,
+            getWindowThreadProcessId: _ => fgPid);
 
     private sealed class RecordingAdapter : IFileDialogAdapter
     {

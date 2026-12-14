@@ -67,10 +67,12 @@ internal static class FileDialogCommandHandler
     }
 
     private static bool IsForegroundDialogOrOwnedWindow(IntPtr dialogHwnd, HookProcess? process = null) =>
-        IsForegroundDialogOrOwnedWindowForTests(dialogHwnd, process);
+        IsForegroundDialogOrOwnedWindowForTests(dialogHwnd, process?.AppProcessId);
 
     // Test seam: the live foreground read is substituted; the walk and the App-pid allowance are real.
-    internal static bool IsForegroundDialogOrOwnedWindowForTests(IntPtr dialogHwnd, HookProcess? process,
+    // The pid (not the whole HookProcess) is the seam, so tests need not construct a HookProcess and its
+    // IpcServer.
+    internal static bool IsForegroundDialogOrOwnedWindowForTests(IntPtr dialogHwnd, uint? appPid,
         Func<IntPtr>? foregroundWindow = null,
         Func<IntPtr, uint>? getWindowThreadProcessId = null)
     {
@@ -82,14 +84,14 @@ internal static class FileDialogCommandHandler
             // Quick Navigation menu, also an App window) is the foreground, the guard must accept the
             // hand-off -- this is the "or its owned inline card" half of the guard's own comment, which
             // a parent walk alone cannot see across the process boundary.
-            if (process?.AppProcessId is { } appPid && appPid != 0)
+            if (appPid is { } pid && pid != 0)
             {
                 try
                 {
                     var fgPid = getWindowThreadProcessId != null
                         ? getWindowThreadProcessId(foreground)
                         : ExplorerNativeHooks.GetWindowThreadProcessId(foreground, out var livePid) == 0 ? 0 : livePid;
-                    if (fgPid == appPid) return true;
+                    if (fgPid == pid) return true;
                 }
                 catch { }
             }
@@ -102,7 +104,8 @@ internal static class FileDialogCommandHandler
     // same work item, before filling the path: separate IPC requests would race on pool threads.
     // The adapter's existing foreground check still decides whether its delayed Enter is safe.
     internal static bool Navigate(IFileDialogAdapter adapter, IntPtr dialogHwnd, string path, bool restoreFocus,
-        Func<IntPtr>? foregroundWindow = null, TimeSpan? foregroundHandoffTimeout = null)
+        Func<IntPtr>? foregroundWindow = null, TimeSpan? foregroundHandoffTimeout = null,
+        Action<IntPtr>? setForegroundWindow = null)
     {
         if (restoreFocus)
         {
@@ -117,6 +120,23 @@ internal static class FileDialogCommandHandler
                 Logger.Log($"[FileDialogCommandHandler] Foreground hand-off to 0x{dialogHwnd:x} did not settle within "
                     + $"{(foregroundHandoffTimeout ?? ForegroundHandoffTimeout).TotalMilliseconds:0}ms; '{path}' not written.", LogLevel.Warn);
                 return false;
+            }
+
+            // The Quick Navigation menu closes on the App's UI thread while it is doing so, and its close
+            // hands the activation to one of our OWN windows -- which can land AFTER the hand-off just
+            // settled. That is how a successful restore still ends with the adapter refusing ("walked past
+            // its owned card"). The App granted the hook SetForegroundWindow on every send, so steal the
+            // foreground back and wait for it a second time; if that second wait does not settle, refuse
+            // the navigation into a window the user is not looking at.
+            if ((foregroundWindow ?? ExplorerNativeHooks.GetForegroundWindow)() != dialogHwnd)
+            {
+                (setForegroundWindow ?? ExplorerNativeHooks.SetForegroundWindow)(dialogHwnd);
+                if (!WaitForForeground(dialogHwnd, foregroundWindow, foregroundHandoffTimeout))
+                {
+                    Logger.Log($"[FileDialogCommandHandler] Foreground hand-off to 0x{dialogHwnd.ToInt64():x} was stolen back "
+                        + $"after it settled and did not settle again; '{path}' not written.", LogLevel.Warn);
+                    return false;
+                }
             }
         }
         Logger.Log($"[FileDialogCommandHandler] NavigateTo entry for 0x{dialogHwnd.ToInt64():x}: "
