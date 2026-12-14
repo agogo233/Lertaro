@@ -125,7 +125,7 @@ public class StandardFileDialogAdapter : IFileDialogAdapter
         if (!Monitor.TryEnter(_navigationGate))
         {
             Logger.Log($"[StandardFileDialogAdapter] Navigation to '{targetPath}' refused: a previous navigation "
-                + "still owns 0x{hwnd.ToInt64():x}.", LogLevel.Warn);
+                + $"still owns 0x{hwnd.ToInt64():x}.", LogLevel.Warn);
             return false;
         }
         try

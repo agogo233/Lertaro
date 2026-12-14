@@ -1,3 +1,4 @@
+using System.Text;
 using Lertaro.Core.Wire;
 
 namespace Lertaro.Core.Tests.Wire;
@@ -38,7 +39,8 @@ public sealed class PipeRequestBinarySerializerTests
         {
             Id = IpcMessageId.NavigateDialog,
             Hwnd = 0x1234ABCD,
-            StringVal1 = @"C:\Users\test"
+            StringVal1 = @"C:\Users\test",
+            BoolVal = true
         };
         await PipeRequestBinarySerializer.WriteMessageAsync(stream, message);
         stream.Position = 0;
@@ -48,6 +50,37 @@ public sealed class PipeRequestBinarySerializerTests
         Assert.AreEqual(IpcMessageId.NavigateDialog, result.Id);
         Assert.AreEqual(0x1234ABCD, result.Hwnd);
         Assert.AreEqual(@"C:\Users\test", result.StringVal1);
+        Assert.IsTrue(result.BoolVal, "The restore-focus flag must survive the pipe.");
+    }
+
+    [TestMethod]
+    public async Task ReadMessageAsync_LegacyNavigateDialogPayloadDefaultsRestoreFocusFalse()
+    {
+        // A sender built before the restore-focus flag wrote NavigateDialog as hwnd + path only; a new
+        // hook must accept those payloads with the flag false rather than throwing on the missing byte.
+        using var payload = new MemoryStream();
+        using (var writer = new BinaryWriter(payload, Encoding.UTF8, leaveOpen: true))
+        {
+            writer.Write((byte)IpcMessageId.NavigateDialog);
+            writer.Write(0x1234ABCDL);
+            writer.Write(@"C:\Users\test");
+        }
+        using var stream = new MemoryStream();
+        using (var frame = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
+        {
+            frame.Write(0x51504C53); // the serializer's SLPQ magic
+            frame.Write(3); // VersionIpc
+            frame.Write((int)payload.Length);
+            frame.Write(payload.ToArray());
+        }
+        stream.Position = 0;
+
+        var result = await PipeRequestBinarySerializer.ReadMessageAsync(stream);
+
+        Assert.AreEqual(IpcMessageId.NavigateDialog, result.Id);
+        Assert.AreEqual(0x1234ABCD, result.Hwnd);
+        Assert.AreEqual(@"C:\Users\test", result.StringVal1);
+        Assert.IsFalse(result.BoolVal, "A legacy payload has no flag, so it stays at the default.");
     }
 
     [TestMethod]

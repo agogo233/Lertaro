@@ -80,6 +80,7 @@ public static class PipeRequestBinarySerializer
             case IpcMessageId.NavigateDialog:
                 writer.Write(msg.Hwnd);
                 writer.Write(msg.StringVal1 ?? string.Empty);
+                writer.Write(msg.BoolVal);
                 break;
 
             case IpcMessageId.RestoreDialogFocus:
@@ -206,6 +207,10 @@ public static class PipeRequestBinarySerializer
             case IpcMessageId.NavigateDialog:
                 msg.Hwnd = reader.ReadInt64();
                 msg.StringVal1 = reader.ReadString();
+                // Payloads from senders that predate the restore-focus flag carry no trailing byte: read it
+                // only when present so a new hook still accepts those messages.
+                if (reader.BaseStream.Position < reader.BaseStream.Length)
+                    msg.BoolVal = reader.ReadBoolean();
                 break;
 
             case IpcMessageId.RestoreDialogFocus:
