@@ -130,7 +130,8 @@ internal static class FileDialogCommandHandler
             // the navigation into a window the user is not looking at.
             if ((foregroundWindow ?? ExplorerNativeHooks.GetForegroundWindow)() != dialogHwnd)
             {
-                (setForegroundWindow ?? ExplorerNativeHooks.SetForegroundWindow)(dialogHwnd);
+                if (setForegroundWindow != null) setForegroundWindow(dialogHwnd);
+                else _ = ExplorerNativeHooks.SetForegroundWindow(dialogHwnd);
                 if (!WaitForForeground(dialogHwnd, foregroundWindow, foregroundHandoffTimeout))
                 {
                     Logger.Log($"[FileDialogCommandHandler] Foreground hand-off to 0x{dialogHwnd.ToInt64():x} was stolen back "
