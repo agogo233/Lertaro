@@ -142,7 +142,30 @@ internal static class FileDialogCommandHandler
         }
         Logger.Log($"[FileDialogCommandHandler] NavigateTo entry for 0x{dialogHwnd.ToInt64():x}: "
             + $"fg={DescribeForeground()}.", LogLevel.Debug);
-        return adapter.NavigateTo(dialogHwnd, path);
+        if (adapter.NavigateTo(dialogHwnd, path)) return true;
+
+        // The field logs (2026-12) show a steal that lands after every check above: the OS hands the
+        // menu's activation back asynchronously, and it arrives between the last foreground read and
+        // the adapter's own gate -- the entry log's process-name lookup alone opens a tens-of-ms
+        // window. The menu teardown is fully over by the time NavigateTo declines, and the steal is
+        // one-shot, so re-grabbing at the exact point of refusal wins. Only steal when the foreground
+        // really moved again: a plain refusal leaves the dialog in front and has nothing to retry.
+        if (restoreFocus
+            && (foregroundWindow ?? ExplorerNativeHooks.GetForegroundWindow)() != dialogHwnd)
+        {
+            if (setForegroundWindow != null) setForegroundWindow(dialogHwnd);
+            else _ = ExplorerNativeHooks.SetForegroundWindow(dialogHwnd);
+            if (WaitForForeground(dialogHwnd, foregroundWindow, foregroundHandoffTimeout)
+                && adapter.NavigateTo(dialogHwnd, path))
+            {
+                Logger.Log($"[FileDialogCommandHandler] The foreground of 0x{dialogHwnd.ToInt64():x} was stolen between the "
+                    + $"hand-off and the adapter's gate; re-grabbed it and navigated to '{path}' on the second try.", LogLevel.Info);
+                return true;
+            }
+            Logger.Log($"[FileDialogCommandHandler] Re-grabbed the foreground of 0x{dialogHwnd.ToInt64():x} after the first "
+                + $"refusal, but '{path}' still not written.", LogLevel.Warn);
+        }
+        return false;
     }
 
     // Belt-and-suspenders: SetForegroundWindow is asynchronous. Wait for the dialog to report as
@@ -288,6 +311,10 @@ internal static class FileDialogCommandHandler
 
         var sbClass = new StringBuilder(256);
         ExplorerNativeHooks.GetClassName(foreground, sbClass, sbClass.Capacity);
+        // The class alone cannot tell our windows apart -- every WPF window answers as
+        // 'HwndWrapper[Lertaro.App;;GUID]', so the decline logs carry the title to name the thief.
+        var sbTitle = new StringBuilder(256);
+        _ = ExplorerNativeHooks.GetWindowText(foreground, sbTitle, sbTitle.Capacity);
         var pid = ExplorerNativeHooks.GetWindowThreadProcessId(foreground, out var processId) == 0 ? 0u : processId;
         var processName = "?";
         try
@@ -296,7 +323,7 @@ internal static class FileDialogCommandHandler
             processName = process.ProcessName;
         }
         catch { }
-        return $"0x{foreground.ToInt64():x} class='{sbClass}' pid={pid} ({processName})";
+        return $"0x{foreground.ToInt64():x} class='{sbClass}' title='{sbTitle}' pid={pid} ({processName})";
     }
 
     [DllImport("user32.dll")]

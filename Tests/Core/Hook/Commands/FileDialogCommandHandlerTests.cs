@@ -150,6 +150,62 @@ public sealed class FileDialogCommandHandlerTests
     }
 
     [TestMethod]
+    public void Navigate_DeclinedWithStolenForeground_ReGrabsAndRetries()
+    {
+        // The field failure (2026-12): the OS hands the menu's activation back asynchronously and it
+        // arrives between the last foreground read and the adapter's own gate, so the FIRST NavigateTo
+        // declines. The refusal point re-grabs the dialog and navigates on the second try.
+        var adapter = new RecordingAdapter();
+        var reads = 0;
+        var grabs = 0;
+        var navigations = 0;
+        // reads 1-2: the first settle and the check right before NavigateTo. read 3: the steal the
+        // refusal reveals. read 4: the settle the re-grab's own wait saw.
+        Func<IntPtr> stolenLate = () => ++reads switch { 3 => new IntPtr(99), _ => Dialog };
+        adapter.OnNavigate = () => ++navigations >= 2;
+
+        Assert.IsTrue(FileDialogCommandHandler.Navigate(adapter, Dialog, Folder, true, stolenLate,
+            foregroundHandoffTimeout: TimeSpan.FromMilliseconds(500), setForegroundWindow: _ => grabs++));
+
+        CollectionAssert.AreEqual(new[] { "focus", "navigate", "navigate" }, adapter.Calls);
+        Assert.AreEqual(1, grabs, "Exactly one re-grab, at the refusal -- not during the hand-off.");
+    }
+
+    [TestMethod]
+    public void Navigate_RetryStillDeclines_Refuses()
+    {
+        // The steal outlives the re-grab: the second wait never settles, the retry gives up, and the
+        // navigation is refused -- the declined log then names whoever still holds the foreground.
+        var adapter = new RecordingAdapter { NavigateResult = false };
+        var reads = 0;
+        var grabs = 0;
+        // reads 1-2: the first settle and the pre-NavigateTo check. reads 3+: the foreground stays
+        // stolen through the re-grab's own wait.
+        Func<IntPtr> stubbornLate = () => ++reads switch { 1 or 2 => Dialog, _ => new IntPtr(99) };
+
+        Assert.IsFalse(FileDialogCommandHandler.Navigate(adapter, Dialog, Folder, true, stubbornLate,
+            TimeSpan.FromMilliseconds(60), _ => grabs++));
+
+        CollectionAssert.AreEqual(new[] { "focus", "navigate" }, adapter.Calls);
+        Assert.AreEqual(1, grabs, "One re-grab at the refusal; the retry's wait then times out.");
+    }
+
+    [TestMethod]
+    public void Navigate_DeclinedWithForegroundHeld_DoesNotRetry()
+    {
+        // A plain refusal -- a bad path with the dialog still in front: no re-grab, no retry, one
+        // NavigateTo. Retrying is only for the foreground that moved again.
+        var adapter = new RecordingAdapter { NavigateResult = false };
+        var grabs = 0;
+
+        Assert.IsFalse(FileDialogCommandHandler.Navigate(adapter, Dialog, Folder, true, () => Dialog,
+            TimeSpan.FromMilliseconds(500), _ => grabs++));
+
+        CollectionAssert.AreEqual(new[] { "focus", "navigate" }, adapter.Calls);
+        Assert.AreEqual(0, grabs, "The dialog stayed in front; nothing to re-grab.");
+    }
+
+    [TestMethod]
     public void IsForegroundDialogOrOwnedWindow_AppWindowInFront_IsAccepted()
     {
         // The card that initiates the navigation belongs to the App process; at the instant the message
@@ -184,6 +240,7 @@ public sealed class FileDialogCommandHandlerTests
         public List<string> Calls { get; } = [];
         public bool RestoreResult { get; init; } = true;
         public bool NavigateResult { get; init; } = true;
+        public Func<bool>? OnNavigate { get; set; }
         public Action? OnRestore { get; set; }
         public IntPtr Window { get; private set; }
         public string? Path { get; private set; }
@@ -201,7 +258,7 @@ public sealed class FileDialogCommandHandlerTests
             Calls.Add("navigate");
             Window = hwnd;
             Path = path;
-            return NavigateResult;
+            return OnNavigate?.Invoke() ?? NavigateResult;
         }
 
         public bool CanHandle(IntPtr hwnd, string className, string processName) => true;

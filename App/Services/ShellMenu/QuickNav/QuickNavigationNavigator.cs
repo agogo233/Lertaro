@@ -60,7 +60,9 @@ public static class QuickNavigationNavigator
             // side then sees our window as the foreground and refuses a navigation the user just asked for.
             // Hand the foreground back to the dialog while the App still owns it; the Set is asynchronous,
             // and the hook's own RestoreFocus + WaitForForeground absorbs whatever lag remains.
-            InlineSearchWindowNativeMethods.SetForegroundWindow(trigger.DialogHwnd);
+            if (!InlineSearchWindowNativeMethods.SetForegroundWindow(trigger.DialogHwnd))
+                Logger.Log($"[QuickNavigationNavigator] Handing the foreground back to the dialog "
+                    + $"0x{trigger.DialogHwnd.ToInt64():x} failed; the hook's own restore covers it.", LogLevel.Info);
 
             App.HookClient?.SendMessage(new IpcMessage
             {
