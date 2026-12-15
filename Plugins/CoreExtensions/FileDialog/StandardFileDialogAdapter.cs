@@ -123,28 +123,21 @@ public class StandardFileDialogAdapter : IFileDialogAdapter
     internal bool NavigateTo(IntPtr hwnd, string targetPath, Action waitForEdit, Func<IntPtr> foregroundWindow)
     {
         if (!Monitor.TryEnter(_navigationGate))
-        {
-            Logger.Log($"[StandardFileDialogAdapter] Navigation to '{targetPath}' refused: a previous navigation "
-                + $"still owns 0x{hwnd.ToInt64():x}.", LogLevel.Warn);
-            return false;
-        }
+            return StandardDialogNavigation.Refuse(hwnd, targetPath, "another navigation already holds the navigation gate", foregroundWindow);
         try
         {
-            if (!DialogEditVerifier.IsDialogForeground(hwnd, foregroundWindow))
+            var foreground = foregroundWindow();
+            if (!DialogEditVerifier.IsDialogForeground(hwnd, () => foreground))
+                return StandardDialogNavigation.Refuse(hwnd, targetPath, "dialog is not foreground", () => foreground);
+            if (DialogEditVerifier.Matches(GetCurrentPath(hwnd), targetPath))
             {
-                Logger.Log($"[StandardFileDialogAdapter] Navigation to '{targetPath}' refused: 0x{hwnd.ToInt64():x} "
-                    + "is no longer the foreground (walked past its owned card).", LogLevel.Warn);
-                return false;
+                Logger.Log($"[StandardFileDialogAdapter] 0x{hwnd.ToInt64():x} is already at '{targetPath}'; nothing to navigate.", LogLevel.Debug);
+                return true;
             }
-            if (DialogEditVerifier.Matches(GetCurrentPath(hwnd), targetPath)) return true;
             var name = FindNameEdit(hwnd);
             var folder = Path.EndsInDirectorySeparator(targetPath) || Directory.Exists(targetPath);
             if (!folder && !File.Exists(targetPath))
-            {
-                Logger.Log($"[StandardFileDialogAdapter] Navigation refused: '{targetPath}' is neither a folder nor "
-                    + "a file on this machine.", LogLevel.Warn);
-                return false;
-            }
+                return StandardDialogNavigation.Refuse(hwnd, targetPath, "target is neither an existing folder nor an existing file", () => foreground);
             return StandardDialogNavigation.Navigate(hwnd, name, targetPath, folder, waitForEdit,
                 foregroundWindow, GetCurrentPath);
         }

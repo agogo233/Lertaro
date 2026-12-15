@@ -77,25 +77,22 @@ internal static class FileDialogCommandHandler
         Func<IntPtr, uint>? getWindowThreadProcessId = null)
     {
         var foreground = (foregroundWindow ?? ExplorerNativeHooks.GetForegroundWindow)();
-        while (foreground != IntPtr.Zero)
+        // The dialog itself, its children, or its owned inline card count as "the dialog is in front".
+        if (IsDialogOrOwnedWindow(dialogHwnd, foreground)) return true;
+        // The card that initiates navigation belongs to the App process. When that card (or the
+        // Quick Navigation menu, also an App window) is the foreground, the guard must accept the
+        // hand-off -- this is the "or its owned inline card" half of the guard's own comment, which
+        // a window-relationship walk alone cannot see across the process boundary.
+        if (appPid is { } pid && pid != 0)
         {
-            if (foreground == dialogHwnd) return true;
-            // The card that initiates navigation belongs to the App process. When that card (or the
-            // Quick Navigation menu, also an App window) is the foreground, the guard must accept the
-            // hand-off -- this is the "or its owned inline card" half of the guard's own comment, which
-            // a parent walk alone cannot see across the process boundary.
-            if (appPid is { } pid && pid != 0)
+            try
             {
-                try
-                {
-                    var fgPid = getWindowThreadProcessId != null
-                        ? getWindowThreadProcessId(foreground)
-                        : ExplorerNativeHooks.GetWindowThreadProcessId(foreground, out var livePid) == 0 ? 0 : livePid;
-                    if (fgPid == pid) return true;
-                }
-                catch { }
+                var fgPid = getWindowThreadProcessId != null
+                    ? getWindowThreadProcessId(foreground)
+                    : ExplorerNativeHooks.GetWindowThreadProcessId(foreground, out var livePid) == 0 ? 0 : livePid;
+                if (fgPid == pid) return true;
             }
-            foreground = ExplorerNativeHooks.GetParent(foreground);
+            catch { }
         }
         return false;
     }
@@ -127,8 +124,9 @@ internal static class FileDialogCommandHandler
             // settled. That is how a successful restore still ends with the adapter refusing ("walked past
             // its owned card"). The App granted the hook SetForegroundWindow on every send, so steal the
             // foreground back and wait for it a second time; if that second wait does not settle, refuse
-            // the navigation into a window the user is not looking at.
-            if ((foregroundWindow ?? ExplorerNativeHooks.GetForegroundWindow)() != dialogHwnd)
+            // the navigation into a window the user is not looking at. The check accepts the dialog's own
+            // owned card, which legitimately keeps the foreground during the hand-off.
+            if (!IsDialogOrOwnedWindow(dialogHwnd, (foregroundWindow ?? ExplorerNativeHooks.GetForegroundWindow)()))
             {
                 if (setForegroundWindow != null) setForegroundWindow(dialogHwnd);
                 else _ = ExplorerNativeHooks.SetForegroundWindow(dialogHwnd);
@@ -149,9 +147,10 @@ internal static class FileDialogCommandHandler
         // the adapter's own gate -- the entry log's process-name lookup alone opens a tens-of-ms
         // window. The menu teardown is fully over by the time NavigateTo declines, and the steal is
         // one-shot, so re-grabbing at the exact point of refusal wins. Only steal when the foreground
-        // really moved again: a plain refusal leaves the dialog in front and has nothing to retry.
+        // really moved again: a plain refusal leaves the dialog (or its owned card) in front and has
+        // nothing to retry.
         if (restoreFocus
-            && (foregroundWindow ?? ExplorerNativeHooks.GetForegroundWindow)() != dialogHwnd)
+            && !IsDialogOrOwnedWindow(dialogHwnd, (foregroundWindow ?? ExplorerNativeHooks.GetForegroundWindow)()))
         {
             if (setForegroundWindow != null) setForegroundWindow(dialogHwnd);
             else _ = ExplorerNativeHooks.SetForegroundWindow(dialogHwnd);
@@ -168,7 +167,8 @@ internal static class FileDialogCommandHandler
         return false;
     }
 
-    // Belt-and-suspenders: SetForegroundWindow is asynchronous. Wait for the dialog to report as
+    // Belt-and-suspenders: SetForegroundWindow is asynchronous. Wait for the dialog -- or its owned
+    // inline card, which legitimately holds the foreground during the hand-off -- to report as the
     // foreground before moving on, bounded (default 600ms). Mirrors the same polling cadence the App
     // process already uses for the same problem
     // (InlineSearchWindowQuickNavWiring.ShowQuickNavWhenDialogForeground, 10ms/200ms).
@@ -178,11 +178,16 @@ internal static class FileDialogCommandHandler
         var deadline = Environment.TickCount64 + (long)(timeout ?? ForegroundHandoffTimeout).TotalMilliseconds;
         while (Environment.TickCount64 < deadline)
         {
-            if (getFg() == dialogHwnd) return true;
+            if (IsDialogOrOwnedWindow(dialogHwnd, getFg())) return true;
             Thread.Sleep(10);
         }
-        return getFg() == dialogHwnd;
+        return IsDialogOrOwnedWindow(dialogHwnd, getFg());
     }
+
+    // The inline card is owned by the dialog, so handing focus back can leave the card (or a child of
+    // either) in front for a moment. Anything else in front means the user switched away.
+    internal static bool IsDialogOrOwnedWindow(IntPtr dialogHwnd, IntPtr foreground) =>
+        ExplorerWindowRelationshipHelper.IsDescendantOrOwned(dialogHwnd, foreground);
 
     /// <summary>
     /// The same navigation, off the caller's thread and never throwing into it: NavigateTo sends messages into

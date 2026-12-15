@@ -32,7 +32,9 @@ public sealed class PipeRequestBinarySerializerTests
     }
 
     [TestMethod]
-    public async Task WriteMessageAsync_MessageWithHwndAndString_RoundTripsAllFields()
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task WriteMessageAsync_NavigateDialog_RoundTripsAllFields(bool restoreFocus)
     {
         using var stream = new MemoryStream();
         var message = new IpcMessage
@@ -40,7 +42,7 @@ public sealed class PipeRequestBinarySerializerTests
             Id = IpcMessageId.NavigateDialog,
             Hwnd = 0x1234ABCD,
             StringVal1 = @"C:\Users\test",
-            BoolVal = true
+            BoolVal = restoreFocus
         };
         await PipeRequestBinarySerializer.WriteMessageAsync(stream, message);
         stream.Position = 0;
@@ -50,7 +52,7 @@ public sealed class PipeRequestBinarySerializerTests
         Assert.AreEqual(IpcMessageId.NavigateDialog, result.Id);
         Assert.AreEqual(0x1234ABCD, result.Hwnd);
         Assert.AreEqual(@"C:\Users\test", result.StringVal1);
-        Assert.IsTrue(result.BoolVal, "The restore-focus flag must survive the pipe.");
+        Assert.AreEqual(restoreFocus, result.BoolVal);
     }
 
     [TestMethod]
@@ -213,19 +215,21 @@ public sealed class PipeRequestBinarySerializerTests
     }
 
     [TestMethod]
-    public async Task WriteMessageAsync_OpenedFolders_RoundTripsPaths()
+    public async Task WriteMessageAsync_OpenedFolders_RoundTripsPathsAndWindowHandles()
     {
         using var stream = new MemoryStream();
         await PipeRequestBinarySerializer.WriteMessageAsync(stream, new IpcMessage
         {
             Id = IpcMessageId.OpenedFoldersCaptured,
-            StringList = new[] { @"D:\Projects", @"C:\Work" }
+            StringList = new[] { @"D:\Projects", @"C:\Work" },
+            HwndList = new long[] { 0x1000, 0x2000 }
         });
         stream.Position = 0;
 
         var result = await PipeRequestBinarySerializer.ReadMessageAsync(stream);
 
         CollectionAssert.AreEqual(new[] { @"D:\Projects", @"C:\Work" }, result.StringList!.ToArray());
+        CollectionAssert.AreEqual(new long[] { 0x1000, 0x2000 }, result.HwndList!.ToArray());
     }
 
     [TestMethod]
