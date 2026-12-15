@@ -3,6 +3,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Lertaro.App.Services.Theme;
 using Lertaro.App.Services.Tray;
+using Lertaro.PluginSdk.Windows;
 
 namespace Lertaro.App.Tests.Services.Theme;
 
@@ -18,16 +19,66 @@ public sealed class BrandIconTests
     static readonly Color SampleAccent = Color.FromRgb(0x05, 0x77, 0xbc);
 
     [STATestMethod]
-    public void Apply_WindowKeepsIcoFrameBecauseNativeIconsTakeNoVector()
+    public void Apply_WindowTracksTheSharedLargeVectorAcrossThemeChanges()
     {
         var window = new Window();
         try
         {
             ThemedWindowIconHelper.Apply(window);
-            Assert.IsTrue(window.Icon.IsFrozen);
-            var frame = Assert.IsInstanceOfType<BitmapFrame>(window.Icon);
-            Assert.IsInstanceOfType<IconBitmapDecoder>(frame.Decoder);
-            Assert.AreEqual(32, frame.PixelWidth);
+            foreach (var accent in new[] { Colors.DodgerBlue, Colors.OrangeRed })
+            {
+                var mark = BrandLogo.Create(accent);
+                var icon = ThemedWindowIconHelper.CreateWindowIcon(mark);
+                window.Resources[ThemedWindowIconHelper.WindowIconKey] = icon;
+                Assert.AreSame(icon, window.Icon);
+                Assert.IsTrue(icon.IsFrozen);
+                Assert.AreEqual(256d, icon.Width);
+                Assert.AreEqual(256d, icon.Height);
+                Assert.AreSame(mark, Assert.IsInstanceOfType<ImageDrawing>(icon.Drawing).ImageSource);
+            }
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [STATestMethod]
+    [DataRow(PluginWindowMode.Window)]
+    [DataRow(PluginWindowMode.Dialog)]
+    public void PluginWindow_DefaultTitleLogoTracksAccent(PluginWindowMode mode)
+    {
+        var window = new PluginWindow("Test", mode: mode);
+        try
+        {
+            var logo = (System.Windows.Controls.Image)window.FindName("TitleBarLogo");
+            foreach (var brush in new[] { Brushes.DodgerBlue, Brushes.OrangeRed })
+            {
+                window.Resources["AccentBlue"] = brush;
+                var mark = Assert.IsInstanceOfType<DrawingImage>(logo.Source);
+                var group = Assert.IsInstanceOfType<DrawingGroup>(mark.Drawing);
+                var layer = Assert.IsInstanceOfType<GeometryDrawing>(group.Children[0]);
+                Assert.AreEqual(brush.Color, ((SolidColorBrush)layer.Brush).Color);
+            }
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [STATestMethod]
+    public void PluginWindow_ExplicitIconOverridesTheThemedLogo()
+    {
+        var custom = ReadFrame(16);
+        var window = new PluginWindow("Test", icon: custom);
+        try
+        {
+            window.Resources["AccentBlue"] = Brushes.OrangeRed;
+            window.Resources[ThemedWindowIconHelper.WindowIconKey] = ThemedWindowIconHelper.CreateWindowIcon(BrandLogo.Create(Colors.OrangeRed));
+            var logo = (System.Windows.Controls.Image)window.FindName("TitleBarLogo");
+            Assert.AreSame(custom, logo.Source);
+            Assert.AreSame(custom, window.Icon);
         }
         finally
         {
@@ -45,11 +96,14 @@ public sealed class BrandIconTests
     }
 
     [STATestMethod]
-    public void UseAppIcon_AttachedPropertyAssignsTheMark()
+    public void IconBrush_PaintsTheMarkWithTheSuppliedColor()
     {
         var image = new System.Windows.Controls.Image();
-        ThemedWindowIconHelper.SetUseAppIcon(image, true);
-        Assert.IsInstanceOfType<DrawingImage>(image.Source);
+        ThemedWindowIconHelper.SetIconBrush(image, Brushes.Orange);
+        var mark = Assert.IsInstanceOfType<DrawingImage>(image.Source);
+        var group = Assert.IsInstanceOfType<DrawingGroup>(mark.Drawing);
+        var layer = Assert.IsInstanceOfType<GeometryDrawing>(group.Children[0]);
+        Assert.AreEqual(Colors.Orange, ((SolidColorBrush)layer.Brush).Color);
     }
 
     [STATestMethod]
@@ -109,26 +163,20 @@ public sealed class BrandIconTests
     }
 
     [STATestMethod]
-    [DataRow(16, 16)]
-    [DataRow(20, 20)]
-    [DataRow(24, 24)]
-    [DataRow(32, 32)]
-    [DataRow(40, 40)]
-    [DataRow(48, 48)]
-    [DataRow(64, 64)]
-    [DataRow(128, 128)]
-    [DataRow(256, 256)]
-    [DataRow(17, 20)]
-    [DataRow(25, 32)]
-    [DataRow(33, 40)]
-    [DataRow(41, 48)]
-    [DataRow(49, 64)]
-    public void GetFrame_PhysicalPixelSize_PreservesMatchingOrNextLargerArtwork(int requested, int expected)
+    [DataRow(16)]
+    [DataRow(20)]
+    [DataRow(24)]
+    [DataRow(32)]
+    [DataRow(40)]
+    [DataRow(48)]
+    [DataRow(64)]
+    [DataRow(128)]
+    [DataRow(256)]
+    public void ApplicationIcon_StillContainsTheShippedSizes(int size)
     {
-        var frame = ThemedWindowIconHelper.GetFrame(requested);
-        Assert.AreEqual(expected, frame.PixelWidth);
-        Assert.AreEqual(expected, frame.PixelHeight);
-        CollectionAssert.AreEqual(Pixels(ReadFrame(expected)), Pixels(frame));
+        var frame = ReadFrame(size);
+        Assert.AreEqual(size, frame.PixelWidth);
+        Assert.AreEqual(size, frame.PixelHeight);
     }
 
     [STATestMethod]
@@ -245,14 +293,5 @@ public sealed class BrandIconTests
         using var stream = Application.GetResourceStream(uri)!.Stream;
         var decoder = new IconBitmapDecoder(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
         return decoder.Frames.Single(frame => frame.PixelWidth == size);
-    }
-
-    private static byte[] Pixels(BitmapSource source)
-    {
-        var bitmap = new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
-        var stride = bitmap.PixelWidth * 4;
-        var pixels = new byte[stride * bitmap.PixelHeight];
-        bitmap.CopyPixels(pixels, stride, 0);
-        return pixels;
     }
 }

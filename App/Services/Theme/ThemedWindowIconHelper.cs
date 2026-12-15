@@ -1,31 +1,29 @@
 using System.Windows;
-using System.Windows.Media.Imaging;
+using System.Windows.Media;
+using Brush = System.Windows.Media.Brush;
 using Image = System.Windows.Controls.Image;
 
 namespace Lertaro.App.Services.Theme;
 
 /// <summary>
-/// Hands out the two forms of the brand mark: the native window icon stays a size-specific ICO
-/// frame because Win32 only accepts an HICON, while in-app brand images use the theme-tinted
-/// vector from <see cref="BrandLogo"/>.
+/// Shares the theme-tinted brand mark between native window icons and in-app images.
 /// </summary>
 public static class ThemedWindowIconHelper
 {
-    private static readonly Lazy<BitmapFrame[]> Frames = new(() =>
-    {
-        var decoder = BitmapDecoder.Create(
-            new Uri("pack://application:,,,/Lertaro.App;component/logo.ico", UriKind.Absolute),
-            BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
-        var frames = decoder.Frames.OrderBy(frame => frame.PixelWidth).ToArray();
-        foreach (var frame in frames) frame.Freeze();
-        return frames;
-    });
-
+    internal const string WindowIconKey = "LertaroWindowIcon";
     private static readonly List<WeakReference<Image>> BrandMarks = [];
     private static readonly object Gate = new();
 
-    // Keep the decoder on the BitmapFrame: WPF can select native small/large window icons from it.
-    public static void Apply(Window window) => window.Icon = GetFrame(32);
+    public static void Apply(Window window) => window.SetResourceReference(Window.IconProperty, WindowIconKey);
+
+    // WPF shrinks a vector to generate the native icons but won't enlarge it. A 32 DIP
+    // drawing otherwise occupies just 32 pixels of the 48-pixel large icon at 150% DPI.
+    internal static DrawingImage CreateWindowIcon(ImageSource source)
+    {
+        var icon = new DrawingImage(new ImageDrawing(source, new Rect(0, 0, 256, 256)));
+        icon.Freeze();
+        return icon;
+    }
 
     public static void Apply(Image image)
     {
@@ -38,6 +36,9 @@ public static class ThemedWindowIconHelper
     public static void RepaintBrandMarks()
     {
         var source = BrandLogo.Create();
+        if (System.Windows.Application.Current is { } app)
+            app.Resources[WindowIconKey] = CreateWindowIcon(source);
+
         var live = new List<Image>();
         lock (Gate)
         {
@@ -52,16 +53,14 @@ public static class ThemedWindowIconHelper
         }
     }
 
-    public static readonly DependencyProperty UseAppIconProperty = DependencyProperty.RegisterAttached(
-        "UseAppIcon", typeof(bool), typeof(ThemedWindowIconHelper),
-        new PropertyMetadata(false, (sender, e) =>
+    // Search logos follow their own dynamic brush, including warnings across theme changes.
+    public static readonly DependencyProperty IconBrushProperty = DependencyProperty.RegisterAttached(
+        "IconBrush", typeof(Brush), typeof(ThemedWindowIconHelper),
+        new PropertyMetadata(null, (sender, e) =>
         {
-            if (sender is Image image && (bool)e.NewValue) Apply(image);
+            if (sender is Image image) image.Source = BrandLogo.Create(BrandLogo.ResolveAccent(e.NewValue));
         }));
 
-    public static bool GetUseAppIcon(Image image) => (bool)image.GetValue(UseAppIconProperty);
-    public static void SetUseAppIcon(Image image, bool value) => image.SetValue(UseAppIconProperty, value);
-
-    internal static BitmapFrame GetFrame(double pixelSize) =>
-        Frames.Value.FirstOrDefault(frame => frame.PixelWidth >= pixelSize) ?? Frames.Value[^1];
+    public static Brush? GetIconBrush(Image image) => (Brush?)image.GetValue(IconBrushProperty);
+    public static void SetIconBrush(Image image, Brush? value) => image.SetValue(IconBrushProperty, value);
 }

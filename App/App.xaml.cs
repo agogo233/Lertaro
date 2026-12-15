@@ -246,7 +246,7 @@ public partial class App : Application
             PluginSdk.Services.IconService.GetThumbnailFunc = (path, size) => ShellImageListInterop.TryGetPreviewThumbnail(path, size);
             PluginSdk.Services.FileMetadataService.BatchLookupFunc = FileMetadataBridge.GetMetadataBatchAsync;
             // Cache searchable settings entries to avoid a plugin reflection scan on every "set ..." keystroke.
-            // The cache supplies labels, breadcrumbs, and positional indices. JumpToEntry rebuilds against the
+            // The cache supplies labels, breadcrumbs, and positional indices. ResolveEntryAsync rebuilds against the
             // live view model before invoking Activate/Reveal, so cached delegates are never used.
             //
             // Invalidate on language changes and ComponentsRefreshed: translations change, and enabled-filtered
@@ -285,9 +285,9 @@ public partial class App : Application
             var startupThemeId = settings.ThemeFollowSystem
                 ? ThemeManager.Instance.ResolveLightDarkThemeId(SystemThemeWatcher.IsSystemLight, settings)
                 : settings.Theme;
+            ThemeManager.Instance.ThemeChanged += ThemedWindowIconHelper.RepaintBrandMarks;
             ThemeManager.Instance.Initialize(startupThemeId);
             ThemeManager.Instance.InitializeSystemFollow();
-            ThemeManager.Instance.ThemeChanged += ThemedWindowIconHelper.RepaintBrandMarks;
             Logger.Log($"[App] ThemeManager initialized with theme: {startupThemeId}");
         }
         catch (Exception ex)
