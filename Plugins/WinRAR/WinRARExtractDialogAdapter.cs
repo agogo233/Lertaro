@@ -91,6 +91,20 @@ public class WinRARExtractDialogAdapter : IFileDialogAdapter
         return true;
     }
 
+    // The destination-folder tree is this dialog's own file list: answering it is what keeps a card that
+    // has to lie over the dialog from starting at its top edge across the path row and the Display button --
+    // the same rung AutoCAD's file list answers (AutoCADFileDialogAdapter.TryGetFileListBounds). When the
+    // tree cannot be answered, false leaves the card on the dialog's own top edge, today's behavior.
+    public bool TryGetFileListBounds(IntPtr hwnd, out AdapterRect bounds)
+    {
+        bounds = default;
+        if (hwnd == IntPtr.Zero || !WinRARDialogInterop.TryGetTreeBounds(hwnd, out var r))
+            return false;
+
+        bounds = new AdapterRect { Left = r.Left, Top = r.Top, Right = r.Right, Bottom = r.Bottom };
+        return true;
+    }
+
     public bool RestoreFocus(IntPtr hwnd)
     {
         var edit = WinRARDialogInterop.FindPathEdit(hwnd);

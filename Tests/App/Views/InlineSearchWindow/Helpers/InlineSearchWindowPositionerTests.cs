@@ -131,7 +131,7 @@ public sealed class InlineSearchWindowPositionerTests
     [TestMethod]
     public void AnUnansweredDialogLosesNothingThatAPlainWindowHas()
     {
-        // A dialog whose adapter cannot see a file list -- Bandizip, WinRAR -- or whose answer has
+        // A dialog whose adapter cannot see a file list -- Bandizip -- or whose answer has
         // not landed yet now takes the same edge a file manager's window does, so the state is one rule away
         // from correct rather than in a different corner. 1440 - 640 + 12, with the card's visible right edge
         // on the dialog's own.
@@ -143,6 +143,23 @@ public sealed class InlineSearchWindowPositionerTests
         Assert.AreEqual(640, InlineSearchWindowPositioner.CalculatePhysLeft(true, dock, null, null, 640, 12));
         Assert.AreEqual(908, InlineSearchWindowPositioner.CalculatePhysTop(true, dock, null, 12));
         Assert.AreEqual(260, InlineSearchWindowPositioner.CalculatePhysTop(false, dock, null, 12));
+    }
+
+    [TestMethod]
+    public void ACardOverTheWinRARExtractDialogHangsFromItsFolderTree()
+    {
+        // WinRAR's "Extract path and options" dialog now answers its own file list -- the destination-folder
+        // tree that sits under the path row. The tree rect is a plausible one inside the same dialog the
+        // unanswered test above uses (Lertaro's own probes have not been run against a live WinRAR), and
+        // that is all the arithmetic needs: a named top-right corner to meet, anywhere under the caption.
+        var dock = Box(480, 272, 1440, 920);
+        var tree = Box(492, 330, 1428, 860);
+
+        // 1428 - 640 + 12: the card's visible right edge on the tree's, 12px left of where the dialog's own
+        // edge would put it -- and 330 - 12: its visible top on the tree's, 58px clear of the dialog's top
+        // edge, which is where the path row and the Display button sit and must stay free.
+        Assert.AreEqual(800, InlineSearchWindowPositioner.CalculatePhysLeft(false, dock, tree, null, 640, 12));
+        Assert.AreEqual(318, InlineSearchWindowPositioner.CalculatePhysTop(false, dock, tree, 12));
     }
 
     // Directory Opus's lister, measured off a live one at 96 DPI: DWM frame 635,213,1721,1101, its client

@@ -46,6 +46,9 @@ internal static class WinRARDialogInterop
     private static extern bool SetForegroundWindow(IntPtr hWnd);
 
     [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
     private static extern IntPtr SetFocus(IntPtr hWnd);
 
     [DllImport("user32.dll")]
@@ -190,6 +193,23 @@ internal static class WinRARDialogInterop
         if (DwmGetWindowAttribute(dialogHwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out rect, Marshal.SizeOf<RECT>()) == 0)
             return true;
         return GetWindowRect(dialogHwnd, out rect);
+    }
+
+    // The dialog's destination-folder tree is its own file list -- what the card hangs from when there is
+    // no room under the dialog (see WinRARExtractDialogAdapter.TryGetFileListBounds), the same rung AutoCAD's
+    // shell file list answers, keeping a covering card off the path row and the dialog's buttons. Reads win32k
+    // data only: FindById and GetWindowRect send no message, so it stays cheap and hang-free on the pass
+    // that asks it again every time the dialog moves. A hidden or already-gone tree answers false, and the
+    // card falls back to the dialog's own top edge -- today's behavior.
+    public static bool TryGetTreeBounds(IntPtr dialogHwnd, out RECT rect)
+    {
+        rect = default;
+        var tree = FindById(dialogHwnd, TreeViewId, "SysTreeView32");
+        if (tree == IntPtr.Zero || !IsWindowVisible(tree))
+            return false;
+        if (!GetWindowRect(tree, out rect) || rect.Right <= rect.Left || rect.Bottom <= rect.Top)
+            return false;
+        return true;
     }
 
     // Cross-thread/cross-process focus needs the AttachThreadInput dance -- SetFocus alone silently no-ops

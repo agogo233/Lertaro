@@ -1,8 +1,28 @@
+using Lertaro.PluginSdk.Abstractions.Plugins.WindowAdapters;
+
 namespace Lertaro.Plugins.WinRAR.Tests;
 
 [TestClass]
 public sealed class WinRARExtractDialogAdapterTests
 {
+    [TestMethod]
+    public void DeadWindowIsRejectedBeforeControlInspection()
+    {
+        var adapter = new WinRARExtractDialogAdapter();
+
+        Assert.IsNull(adapter.GetCurrentPath(IntPtr.Zero));
+        Assert.IsFalse(adapter.NavigateTo(IntPtr.Zero, @"C:\"));
+        Assert.IsFalse(adapter.GetDockBounds(IntPtr.Zero, out var dock));
+        Assert.AreEqual(default(AdapterRect), dock);
+
+        // Guarded like GetDockBounds: an unguarded tree walk with a null parent would enumerate the
+        // desktop's own children and answer with some other window's folder list.
+        Assert.IsFalse(adapter.TryGetFileListBounds(IntPtr.Zero, out var list));
+        Assert.AreEqual(default(AdapterRect), list);
+
+        Assert.IsFalse(adapter.RestoreFocus(IntPtr.Zero));
+    }
+
     [TestMethod]
     public void NormalizeIfWellFormed_RootedPath_ReturnsItTrimmed()
     {
