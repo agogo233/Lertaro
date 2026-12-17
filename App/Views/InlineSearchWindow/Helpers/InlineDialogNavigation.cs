@@ -64,7 +64,8 @@ public static class InlineDialogNavigation
             if (route.InApp)
             {
                 window.UpdateSearchDisplay(string.Empty);
-                FileDialogCommandHandler.NavigateOffThread(tracker, hwnd, target, restoreFocus: true);
+                FileDialogCommandHandler.NavigateOffThread(tracker, hwnd, target, restoreFocus: true,
+                    appPid: (uint)Environment.ProcessId);
                 return;
             }
             target = route.Path;

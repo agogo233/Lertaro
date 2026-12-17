@@ -47,18 +47,25 @@ internal static class FileDialogCommandHandler
         // Quick Navigation menu, also an App window) is the foreground, the guard must accept the
         // hand-off -- this is the "or its owned inline card" half of the guard's own comment, which
         // a window-relationship walk alone cannot see across the process boundary.
-        if (appPid is { } pid && pid != 0)
+        return IsWindowOfAppProcess(foreground, appPid, getWindowThreadProcessId);
+    }
+
+    // Is a window one of OUR windows (the App process)? The foreground re-grab uses the same answer to
+    // tell "the menu teardown handed activation back to one of our own windows" (take it back) from
+    // "the user switched away to another application" (never take it back over them). An unknown or
+    // zero appPid answers false: with nothing to compare against there is no steal.
+    private static bool IsWindowOfAppProcess(IntPtr foreground, uint? appPid,
+        Func<IntPtr, uint>? getWindowThreadProcessId = null)
+    {
+        if (appPid is not { } pid || pid == 0) return false;
+        try
         {
-            try
-            {
-                var fgPid = getWindowThreadProcessId != null
-                    ? getWindowThreadProcessId(foreground)
-                    : ExplorerNativeHooks.GetWindowThreadProcessId(foreground, out var livePid) == 0 ? 0 : livePid;
-                if (fgPid == pid) return true;
-            }
-            catch { }
+            var fgPid = getWindowThreadProcessId != null
+                ? getWindowThreadProcessId(foreground)
+                : ExplorerNativeHooks.GetWindowThreadProcessId(foreground, out var livePid) == 0 ? 0 : livePid;
+            return fgPid == pid;
         }
-        return false;
+        catch { return false; }
     }
 
     // A favorite can be invoked while our inline card owns the foreground. Restore focus in the
@@ -66,7 +73,8 @@ internal static class FileDialogCommandHandler
     // The adapter's existing foreground check still decides whether its delayed Enter is safe.
     internal static bool Navigate(IFileDialogAdapter adapter, IntPtr dialogHwnd, string path, bool restoreFocus,
         Func<IntPtr>? foregroundWindow = null, TimeSpan? foregroundHandoffTimeout = null,
-        Action<IntPtr>? setForegroundWindow = null)
+        Action<IntPtr>? setForegroundWindow = null, uint? appPid = null,
+        Func<IntPtr, uint>? getWindowThreadProcessId = null)
     {
         if (restoreFocus)
         {
@@ -86,11 +94,16 @@ internal static class FileDialogCommandHandler
             // The Quick Navigation menu closes on the App's UI thread while it is doing so, and its close
             // hands the activation to one of our OWN windows -- which can land AFTER the hand-off just
             // settled. That is how a successful restore still ends with the adapter refusing ("walked past
-            // its owned card"). The App granted the hook SetForegroundWindow on every send, so steal the
-            // foreground back and wait for it a second time; if that second wait does not settle, refuse
-            // the navigation into a window the user is not looking at. The check accepts the dialog's own
-            // owned card, which legitimately keeps the foreground during the hand-off.
-            if (!IsDialogOrOwnedWindow(dialogHwnd, (foregroundWindow ?? ExplorerNativeHooks.GetForegroundWindow)()))
+            // its owned card"). The App granted the hook SetForegroundWindow on every send, so when the
+            // new foreground is one of our own windows, steal it back and wait for it a second time; if
+            // that second wait does not settle, refuse the navigation into a window the user is not
+            // looking at. Another application's window in front means the user switched away meanwhile:
+            // never take the foreground back over them -- NavigateTo's own gate will decline. The check
+            // accepts the dialog's own owned card, which legitimately keeps the foreground during the
+            // hand-off.
+            var foregroundAfterHandoff = (foregroundWindow ?? ExplorerNativeHooks.GetForegroundWindow)();
+            if (!IsDialogOrOwnedWindow(dialogHwnd, foregroundAfterHandoff)
+                && IsWindowOfAppProcess(foregroundAfterHandoff, appPid, getWindowThreadProcessId))
             {
                 if (setForegroundWindow != null) setForegroundWindow(dialogHwnd);
                 else _ = ExplorerNativeHooks.SetForegroundWindow(dialogHwnd);
@@ -102,31 +115,38 @@ internal static class FileDialogCommandHandler
                 }
             }
         }
-        Logger.Log($"[FileDialogCommandHandler] NavigateTo entry for 0x{dialogHwnd.ToInt64():x}: "
-            + $"fg={DescribeForeground()}.", LogLevel.Debug);
+        // Debug-gated: DescribeForeground does a process-name lookup that costs tens of ms, and gating
+        // keeps that diagnostic latency off every navigation when nobody is reading Debug logs.
+        if (Logger.IsEnabled(LogLevel.Debug))
+            Logger.Log($"[FileDialogCommandHandler] NavigateTo entry for 0x{dialogHwnd.ToInt64():x}: "
+                + $"fg={DescribeForeground()}.", LogLevel.Debug);
         if (adapter.NavigateTo(dialogHwnd, path)) return true;
 
         // The field logs (2026-12) show a steal that lands after every check above: the OS hands the
         // menu's activation back asynchronously, and it arrives between the last foreground read and
-        // the adapter's own gate -- the entry log's process-name lookup alone opens a tens-of-ms
-        // window. The menu teardown is fully over by the time NavigateTo declines, and the steal is
-        // one-shot, so re-grabbing at the exact point of refusal wins. Only steal when the foreground
-        // really moved again: a plain refusal leaves the dialog (or its owned card) in front and has
-        // nothing to retry.
-        if (restoreFocus
-            && !IsDialogOrOwnedWindow(dialogHwnd, (foregroundWindow ?? ExplorerNativeHooks.GetForegroundWindow)()))
+        // the adapter's own gate. The menu teardown is fully over by the time NavigateTo declines, and
+        // the steal is one-shot, so re-grabbing at the exact point of refusal wins. Only steal when the
+        // foreground really moved again to one of our own windows: a plain refusal leaves the dialog
+        // (or its owned card) in front and has nothing to retry, and another application's window in
+        // front means the user switched away meanwhile -- never take it back over them.
+        if (restoreFocus)
         {
-            if (setForegroundWindow != null) setForegroundWindow(dialogHwnd);
-            else _ = ExplorerNativeHooks.SetForegroundWindow(dialogHwnd);
-            if (WaitForForeground(dialogHwnd, foregroundWindow, foregroundHandoffTimeout)
-                && adapter.NavigateTo(dialogHwnd, path))
+            var foregroundAtRefusal = (foregroundWindow ?? ExplorerNativeHooks.GetForegroundWindow)();
+            if (!IsDialogOrOwnedWindow(dialogHwnd, foregroundAtRefusal)
+                && IsWindowOfAppProcess(foregroundAtRefusal, appPid, getWindowThreadProcessId))
             {
-                Logger.Log($"[FileDialogCommandHandler] The foreground of 0x{dialogHwnd.ToInt64():x} was stolen between the "
-                    + $"hand-off and the adapter's gate; re-grabbed it and navigated to '{path}' on the second try.", LogLevel.Info);
-                return true;
+                if (setForegroundWindow != null) setForegroundWindow(dialogHwnd);
+                else _ = ExplorerNativeHooks.SetForegroundWindow(dialogHwnd);
+                if (WaitForForeground(dialogHwnd, foregroundWindow, foregroundHandoffTimeout)
+                    && adapter.NavigateTo(dialogHwnd, path))
+                {
+                    Logger.Log($"[FileDialogCommandHandler] The foreground of 0x{dialogHwnd.ToInt64():x} was stolen between the "
+                        + $"hand-off and the adapter's gate; re-grabbed it and navigated to '{path}' on the second try.", LogLevel.Info);
+                    return true;
+                }
+                Logger.Log($"[FileDialogCommandHandler] Re-grabbed the foreground of 0x{dialogHwnd.ToInt64():x} after the first "
+                    + $"refusal, but '{path}' still not written.", LogLevel.Warn);
             }
-            Logger.Log($"[FileDialogCommandHandler] Re-grabbed the foreground of 0x{dialogHwnd.ToInt64():x} after the first "
-                + $"refusal, but '{path}' still not written.", LogLevel.Warn);
         }
         return false;
     }
@@ -149,7 +169,9 @@ internal static class FileDialogCommandHandler
     }
 
     // The inline card is owned by the dialog, so handing focus back can leave the card (or a child of
-    // either) in front for a moment. Anything else in front means the user switched away.
+    // either) in front for a moment. Anything else in front means the foreground left the dialog; the
+    // Navigate checks above only take it back when the new foreground is one of our own windows, since
+    // another application's window means the user switched away and must be left alone.
     internal static bool IsDialogOrOwnedWindow(IntPtr dialogHwnd, IntPtr foreground) =>
         ExplorerWindowRelationshipHelper.IsDescendantOrOwned(dialogHwnd, foreground);
 
@@ -198,15 +220,15 @@ internal static class FileDialogCommandHandler
                 + "neither the foreground window nor that window's owner.", LogLevel.Debug);
             return;
         }
-        NavigateLoggingFailures(adapter, dialogHwnd, path, restoreFocus);
+        NavigateLoggingFailures(adapter, dialogHwnd, path, restoreFocus, appPid);
     }
 
     /// <summary>The work item's body, callable directly so its two failure modes can be exercised.</summary>
-    internal static void NavigateLoggingFailures(IFileDialogAdapter adapter, IntPtr dialogHwnd, string path, bool restoreFocus = false)
+    internal static void NavigateLoggingFailures(IFileDialogAdapter adapter, IntPtr dialogHwnd, string path, bool restoreFocus = false, uint? appPid = null)
     {
         try
         {
-            if (!Navigate(adapter, dialogHwnd, path, restoreFocus))
+            if (!Navigate(adapter, dialogHwnd, path, restoreFocus, appPid: appPid))
                 Logger.Log($"[FileDialogCommandHandler] Adapter {adapter.GetType().Name} declined to navigate "
                     + $"0x{dialogHwnd.ToInt64():x} to '{path}' (dialog enabled={IsWindowEnabled(dialogHwnd)}, "
                     + $"fg={DescribeForeground()}).", LogLevel.Warn);

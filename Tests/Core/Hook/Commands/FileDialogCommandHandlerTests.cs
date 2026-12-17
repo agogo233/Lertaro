@@ -135,7 +135,8 @@ public sealed class FileDialogCommandHandlerTests
         Func<IntPtr> stolenForeground = () => ++reads switch { 1 => Dialog, 2 => new IntPtr(99), _ => Dialog };
 
         Assert.IsTrue(FileDialogCommandHandler.Navigate(adapter, Dialog, Folder, true, stolenForeground,
-            foregroundHandoffTimeout: TimeSpan.FromMilliseconds(500), setForegroundWindow: _ => grabs++));
+            foregroundHandoffTimeout: TimeSpan.FromMilliseconds(500), setForegroundWindow: _ => grabs++,
+            appPid: 7, getWindowThreadProcessId: _ => 7));
 
         CollectionAssert.AreEqual(new[] { "focus", "navigate" }, adapter.Calls);
         Assert.AreEqual(Folder, adapter.Path);
@@ -168,7 +169,7 @@ public sealed class FileDialogCommandHandlerTests
         Func<IntPtr> stubbornForeground = () => ++reads == 1 ? Dialog : new IntPtr(99);
 
         Assert.IsFalse(FileDialogCommandHandler.Navigate(adapter, Dialog, Folder, true, stubbornForeground,
-            TimeSpan.FromMilliseconds(60), _ => grabs++));
+            TimeSpan.FromMilliseconds(60), _ => grabs++, appPid: 7, getWindowThreadProcessId: _ => 7));
 
         CollectionAssert.AreEqual(new[] { "focus" }, adapter.Calls);
         Assert.AreEqual(1, grabs);
@@ -190,7 +191,8 @@ public sealed class FileDialogCommandHandlerTests
         adapter.OnNavigate = () => ++navigations >= 2;
 
         Assert.IsTrue(FileDialogCommandHandler.Navigate(adapter, Dialog, Folder, true, stolenLate,
-            foregroundHandoffTimeout: TimeSpan.FromMilliseconds(500), setForegroundWindow: _ => grabs++));
+            foregroundHandoffTimeout: TimeSpan.FromMilliseconds(500), setForegroundWindow: _ => grabs++,
+            appPid: 7, getWindowThreadProcessId: _ => 7));
 
         CollectionAssert.AreEqual(new[] { "focus", "navigate", "navigate" }, adapter.Calls);
         Assert.AreEqual(1, grabs, "Exactly one re-grab, at the refusal -- not during the hand-off.");
@@ -209,7 +211,7 @@ public sealed class FileDialogCommandHandlerTests
         Func<IntPtr> stubbornLate = () => ++reads switch { 1 or 2 => Dialog, _ => new IntPtr(99) };
 
         Assert.IsFalse(FileDialogCommandHandler.Navigate(adapter, Dialog, Folder, true, stubbornLate,
-            TimeSpan.FromMilliseconds(60), _ => grabs++));
+            TimeSpan.FromMilliseconds(60), _ => grabs++, appPid: 7, getWindowThreadProcessId: _ => 7));
 
         CollectionAssert.AreEqual(new[] { "focus", "navigate" }, adapter.Calls);
         Assert.AreEqual(1, grabs, "One re-grab at the refusal; the retry's wait then times out.");
@@ -228,6 +230,47 @@ public sealed class FileDialogCommandHandlerTests
 
         CollectionAssert.AreEqual(new[] { "focus", "navigate" }, adapter.Calls);
         Assert.AreEqual(0, grabs, "The dialog stayed in front; nothing to re-grab.");
+    }
+
+    [TestMethod]
+    public void Navigate_ForegroundStolenByAnotherApp_DoesNotReGrab()
+    {
+        // The foreground moved again after the hand-off settled, but the holder is another
+        // application's window (fgPid 8, App pid 7): the user switched away deliberately, so nothing
+        // may take the foreground back over them. Navigation proceeds to the adapter with no
+        // SetForegroundWindow of our own (its real foreground gate then declines; the stub accepts).
+        var adapter = new RecordingAdapter();
+        var reads = 0;
+        var grabs = 0;
+        Func<IntPtr> foreignForeground = () => ++reads switch { 1 => Dialog, _ => new IntPtr(99) };
+
+        Assert.IsTrue(FileDialogCommandHandler.Navigate(adapter, Dialog, Folder, true, foreignForeground,
+            foregroundHandoffTimeout: TimeSpan.FromMilliseconds(500), setForegroundWindow: _ => grabs++,
+            appPid: 7, getWindowThreadProcessId: _ => 8));
+
+        CollectionAssert.AreEqual(new[] { "focus", "navigate" }, adapter.Calls);
+        Assert.AreEqual(0, grabs, "Another application's window holds the foreground; leave it alone.");
+    }
+
+    [TestMethod]
+    public void Navigate_DeclinedWithForeignForeground_DoesNotRetry()
+    {
+        // The refusal-point counterpart: the first NavigateTo declines and the foreground the refusal
+        // reveals belongs to another application (fgPid 8, App pid 7). No re-grab, no retry -- the
+        // user switched away, so the navigation is simply refused.
+        var adapter = new RecordingAdapter { NavigateResult = false };
+        var reads = 0;
+        var grabs = 0;
+        // reads 1-2: the first settle and the pre-NavigateTo check. read 3: the foreign holder the
+        // refusal reveals.
+        Func<IntPtr> foreignAtRefusal = () => ++reads switch { 1 or 2 => Dialog, _ => new IntPtr(99) };
+
+        Assert.IsFalse(FileDialogCommandHandler.Navigate(adapter, Dialog, Folder, true, foreignAtRefusal,
+            foregroundHandoffTimeout: TimeSpan.FromMilliseconds(500), setForegroundWindow: _ => grabs++,
+            appPid: 7, getWindowThreadProcessId: _ => 8));
+
+        CollectionAssert.AreEqual(new[] { "focus", "navigate" }, adapter.Calls);
+        Assert.AreEqual(0, grabs, "Another application's window holds the foreground; no re-grab, no retry.");
     }
 
     [TestMethod]
