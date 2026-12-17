@@ -27,47 +27,11 @@ internal static class FileDialogCommandHandler
         // refusal below used to be silent, so a card whose Enter went nowhere left nothing behind.
         Logger.Log($"[FileDialogCommandHandler] NavigateDialog 0x{dialogHwnd.ToInt64():x} -> '{navPath}' (restoreFocus={msg.BoolVal}).", LogLevel.Debug);
 
-        ThreadPool.QueueUserWorkItem(_ =>
-        {
-            try
-            {
-                // Resolving a favorite on a disconnected drive can take time. Only hand focus back
-                // while the dialog (or its owned inline card) is still in front, never over another app.
-                if (ResolveAdapter(process, dialogHwnd) is { } adapter)
-                {
-                    Logger.Log($"[FileDialogCommandHandler] Guard for 0x{dialogHwnd.ToInt64():x}: "
-                        + $"fg={DescribeForeground()}.", LogLevel.Debug);
-                    if (msg.BoolVal && !IsForegroundDialogOrOwnedWindow(dialogHwnd, process))
-                    {
-                        // Its own line, because refusing here drops the navigation the user just asked for with
-                        // nothing on screen to explain it.
-                        Logger.Log(
-                            $"[FileDialogCommandHandler] Not navigating 0x{dialogHwnd:x} to '{navPath}': it is "
-                            + "neither the foreground window nor that window's owner.",
-                            LogLevel.Debug);
-                        return;
-                    }
-                    // Through the logging wrapper: the card is already gone when this fails, so hook.log is
-                    // the only place a navigation that quietly went nowhere can still be seen.
-                    NavigateLoggingFailures(adapter, dialogHwnd, navPath, msg.BoolVal);
-                }
-                else
-                {
-                    // A window no adapter claims cannot be driven at all -- and until this line, that answer
-                    // was indistinguishable from the message never arriving.
-                    Logger.Log($"[FileDialogCommandHandler] No adapter matched 0x{dialogHwnd.ToInt64():x};"
-                        + $" cannot navigate it to '{navPath}'.", LogLevel.Warn);
-                }
-            }
-            catch (Exception ex)
-            {
-                Logger.Log($"[FileDialogCommandHandler] NavigateTo threw: {ex.Message}", LogLevel.Error);
-            }
-        });
+        // appPid keeps the local allowance alive through the upstream refactor: the Quick Navigation
+        // menu is an App window that is NOT owned by the dialog, so the window-relationship walk
+        // alone would refuse a navigation the user just asked for while the menu is still in front.
+        NavigateOffThread(process.ExplorerTracker, dialogHwnd, navPath, msg.BoolVal, appPid: process.AppProcessId);
     }
-
-    private static bool IsForegroundDialogOrOwnedWindow(IntPtr dialogHwnd, HookProcess? process = null) =>
-        IsForegroundDialogOrOwnedWindowForTests(dialogHwnd, process?.AppProcessId);
 
     // Test seam: the live foreground read is substituted; the walk and the App-pid allowance are real.
     // The pid (not the whole HookProcess) is the seam, so tests need not construct a HookProcess and its
@@ -199,11 +163,11 @@ internal static class FileDialogCommandHandler
     /// The adapter is resolved HERE, from the handle, rather than handed in from the caller's snapshot: see
     /// <see cref="ResolveAdapter(ExplorerTracker?, IntPtr)"/>.
     /// </remarks>
-    internal static void NavigateOffThread(ExplorerTracker? tracker, IntPtr dialogHwnd, string path, bool restoreFocus = false) =>
-        ThreadPool.QueueUserWorkItem(_ => NavigateResolvingAdapter(tracker, dialogHwnd, path, restoreFocus));
+    internal static void NavigateOffThread(ExplorerTracker? tracker, IntPtr dialogHwnd, string path, bool restoreFocus = false, bool autoFollow = false, uint? appPid = null) =>
+        ThreadPool.QueueUserWorkItem(_ => NavigateResolvingAdapter(tracker, dialogHwnd, path, restoreFocus, autoFollow, appPid));
 
     /// <summary>Resolves the adapter for the window that is actually being navigated, then navigates.</summary>
-    internal static void NavigateResolvingAdapter(ExplorerTracker? tracker, IntPtr dialogHwnd, string path, bool restoreFocus = false)
+    internal static void NavigateResolvingAdapter(ExplorerTracker? tracker, IntPtr dialogHwnd, string path, bool restoreFocus = false, bool autoFollow = false, uint? appPid = null)
     {
         IFileDialogAdapter? adapter;
         try
@@ -222,6 +186,18 @@ internal static class FileDialogCommandHandler
             return;
         }
 
+        // An automatic return must not take focus back from a user already working in the card.
+        if (autoFollow && (tracker?.ActiveHwnd != dialogHwnd || ExplorerNativeHooks.GetForegroundWindow() != dialogHwnd))
+            return;
+
+        // Adapter resolution can take time. Never restore focus over another application. The App-pid
+        // allowance (appPid) accepts our own card or Quick Navigation menu holding the foreground.
+        if (restoreFocus && !IsForegroundDialogOrOwnedWindowForTests(dialogHwnd, appPid))
+        {
+            Logger.Log($"[FileDialogCommandHandler] Not navigating 0x{dialogHwnd:x} to '{path}': it is "
+                + "neither the foreground window nor that window's owner.", LogLevel.Debug);
+            return;
+        }
         NavigateLoggingFailures(adapter, dialogHwnd, path, restoreFocus);
     }
 

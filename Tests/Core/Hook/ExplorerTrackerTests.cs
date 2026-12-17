@@ -9,6 +9,31 @@ public sealed class ExplorerTrackerTests
     private static readonly IntPtr OtherDialog = new(0x2000);
 
     [TestMethod]
+    [DataRow(null)]
+    [DataRow("")]
+    public void PublishCurrentState_UnreadableDialogClearsMirrorPathButKeepsProvider(string? path)
+    {
+        using var tracker = new ExplorerTracker();
+        using var mirror = new ExplorerTracker();
+        tracker.UpdatePath(@"C:\Provider", false, isDialog: false);
+        tracker.ActiveHwnd = Dialog;
+        tracker.IsActiveWindowDialog = true;
+        tracker.LastPath = path;
+        var captured = new List<(string, bool)>();
+        tracker.OnPathCaptured += (value, desktop, dialog) =>
+        {
+            captured.Add((value, dialog));
+            mirror.UpdatePath(value, desktop, dialog);
+        };
+
+        tracker.PublishCurrentState();
+
+        CollectionAssert.AreEqual(new[] { (@"C:\Provider", false), (string.Empty, true) }, captured);
+        Assert.AreEqual(string.Empty, mirror.ActivePath);
+        Assert.AreEqual(@"C:\Provider", mirror.LastActiveExplorerPath);
+    }
+
+    [TestMethod]
     public void RememberedDialogPath_IsKeptPerDialogWindow()
     {
         using var tracker = new ExplorerTracker();
@@ -18,6 +43,16 @@ public sealed class ExplorerTrackerTests
         Assert.AreEqual(@"C:\First", tracker.GetRememberedDialogPath(Dialog));
         Assert.AreEqual(@"D:\Second", tracker.GetRememberedDialogPath(OtherDialog));
         Assert.IsNull(tracker.GetRememberedDialogPath(new IntPtr(0x3000)));
+    }
+
+    [TestMethod]
+    public void UpdatePath_DesktopDoesNotReplaceTheLastBrowsedFolder()
+    {
+        using var tracker = new ExplorerTracker();
+        tracker.UpdatePath(@"Z:\Reports", isDesktop: false);
+        tracker.UpdatePath(@"C:\Users\Me\Desktop", isDesktop: true);
+        Assert.AreEqual(@"Z:\Reports", tracker.LastActiveExplorerPath);
+        Assert.AreEqual(@"C:\Users\Me\Desktop", tracker.ActivePath);
     }
 
     [TestMethod]

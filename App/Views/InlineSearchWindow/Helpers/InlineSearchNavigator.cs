@@ -113,6 +113,11 @@ public static class InlineSearchNavigator
     {
         if (result.IsSearchSectionHeader)
             return;
+        if (result.ResultKind == "MatchingFileFolder")
+        {
+            InlineDialogNavigation.Jump(window, result);
+            return;
+        }
         if (result.IsPluginSearchAction)
         {
             PluginManager.Instance.TryExecuteSearchAction(result, window, asAdmin);
@@ -133,9 +138,15 @@ public static class InlineSearchNavigator
                 SearchResultHelper.HistoryKindOf(result),
                 SearchResultHelper.IsLearnedRecall(result));
 
-        // Trust result.IsDir for *which kind* it is (that's already known from the index), but still
-        // confirm the path actually still exists right now -- a search result can go stale between when it
-        // was indexed and when the user acts on it (e.g. the file was deleted in between).
+        // A file manager already identified these as folders. Probing a mapped drive again on
+        // the UI thread can block or lose that information before the dialog gets the path.
+        if (window.Manager.ExplorerTracker.IsActiveWindowDialog && result.ResultKind is "OpenedFolder" or "JumpToExplorerPath")
+        {
+            InlineDialogNavigation.Jump(window, result);
+            return;
+        }
+
+        // Indexed results may have gone stale since the search.
         var exists = result.IsDir ? Directory.Exists(result.FullPath) : File.Exists(result.FullPath);
         window.OpenPathFromInline(result.FullPath, asAdmin, exists ? result.IsDir : (bool?)null);
     }
@@ -228,45 +239,11 @@ public static class InlineSearchNavigator
 
         if (!forceRealOpen && path != "__SHOW_MORE__" && tracker.IsExplorerOrDesktopActive && tracker.IsActiveWindowDialog && tracker.ActiveHwnd != IntPtr.Zero)
         {
-            // Only a folder-only target (WinRAR/Bandizip's own "extract to" field, see
-            // IFileDialogAdapter.TargetIsFolderOnly) needs a picked FILE resolved to its containing folder
-            // first -- an Open/Save dialog's filename box (ClassicFileDialogAdapter/StandardFileDialogAdapter)
-            // wants the exact path unchanged, same as it always has. Resolved here, in the App process
-            // rather than the adapter's own NavigateTo, since that runs in the elevated Hook process (see
-            // InlineAdapterCommandHandler's own comment on why) -- this process can actually tell file from
-            // folder reliably, including for a network drive the interactive user mapped without elevation.
-            // isDir == null (a stale result whose file no longer exists) is treated the same as a file, not
-            // a directory, for the identical reason.
-            var dialogTarget = tracker.ActiveAdapter?.TargetIsFolderOnly == true && isDir != true
-                ? Path.GetDirectoryName(path)
-                : path;
+            var folderOnly = tracker.ActiveAdapter?.TargetIsFolderOnly == true;
+            var dialogTarget = InlineDialogNavigation.TargetPath(path, isDir == true, folderOnly);
             if (!string.IsNullOrEmpty(dialogTarget))
             {
-                // The card is what holds the keyboard here, and the adapter only confirms the path it was
-                // handed (its guarded Enter) while the dialog or its owned card is in front. Clear the query
-                // and grant the foreground hand-off, then ask NavigateDialog to restore focus itself
-                // (BoolVal=true): the Hook runs RestoreFocus and NavigateTo in the same work item, so the
-                // focus hand-off and the adapter's foreground checks cannot race separate pool threads.
-                window.PrepareDialogHandoff();
-
-                Logger.Log($"[InlineSearchNavigator] NavigateDialog 0x{tracker.ActiveHwnd.ToInt64():x} -> '{dialogTarget}'"
-                    + $" (folderOnly={tracker.ActiveAdapter?.TargetIsFolderOnly == true}, restoreFocus=True).", LogLevel.Debug);
-
-                App.HookClient?.SendMessage(new IpcMessage
-                {
-                    Id = IpcMessageId.NavigateDialog,
-                    Hwnd = tracker.ActiveHwnd.ToInt64(),
-                    StringVal1 = dialogTarget,
-                    BoolVal = true
-                });
-
-                // The card stays on screen. Hiding it used to be how the keyboard got back to the dialog, and
-                // it left the card gone for good: this dialog never loses the foreground, and an activation
-                // event is the only thing that re-summons this window (see
-                // InlineSearchManager.WireUpExplorerEvents), so the user had to click elsewhere and back.
-                // The focus hand-off above raises a focus event whose root owner IS the tracked dialog, which
-                // is the event ExplorerFocusChangeFilter already ignores, so nothing closes the card behind
-                // the user.
+                InlineDialogNavigation.Navigate(window, dialogTarget, existingFile: isDir == false && !folderOnly);
                 return;
             }
         }
