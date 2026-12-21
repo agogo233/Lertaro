@@ -38,7 +38,7 @@ jobs:
 
       - name: Copy portable helper scripts and strip PDBs
         run: |
-          Copy-Item portable-updater.bat, portable-updater.ps1, install-dotnet-runtime.bat, portable-cleanup.bat -Destination publish/x64/Lertaro/
+          Copy-Item portable-updater.ps1, install-dotnet-runtime.bat, portable-cleanup.bat, portable-cleanup.ps1 -Destination publish/x64/Lertaro/
           Get-ChildItem publish/x64/Lertaro -Filter *.pdb -Recurse | Remove-Item -Force
         shell: pwsh
 
@@ -46,7 +46,7 @@ jobs:
         shell: pwsh
         run: |
           $out = 'publish/x64/Lertaro'
-          $required = @('Lertaro.App.exe','Lertaro.App.dll','Lertaro.App.runtimeconfig.json','portable-updater.bat','portable-updater.ps1','install-dotnet-runtime.bat','portable-cleanup.bat')
+          $required = @('Lertaro.App.exe','Lertaro.App.dll','Lertaro.App.runtimeconfig.json','portable-updater.ps1','install-dotnet-runtime.bat','portable-cleanup.bat','portable-cleanup.ps1')
           foreach ($f in $required) {
             if (-not (Test-Path (Join-Path $out $f))) { throw "Missing required file: $f" }
           }
