@@ -5,30 +5,39 @@ using Lertaro.PluginSdk.Helpers;
 using Lertaro.PluginSdk.Services;
 using Lertaro.PluginSdk.Abstractions.Plugins.WindowAdapters;
 using Lertaro.Plugins.CoreExtensions.Providers.Indexing;
+
 namespace Lertaro.Plugins.CoreExtensions.InlineSearch;
 
 public class ExplorerInlineSearchAdapter : IInlineSearchAdapter
 {
+    private const string ExplorerProcessName = "explorer";
+    private const string ExplorerWindowClass = "CabinetWClass";
+    private const string DesktopWindowClass = "Progman";
+    private const string DesktopHostClass = "WorkerW";
+    private const string DefViewClass = "SHELLDLL_DefView";
+
     public string Name => TranslationService.Get("Plugins_ExplorerTargetName");
 
     public bool IsFileExplorer => true;
 
-    public bool CanHandle(IntPtr hwnd, string className, string processName)
-    {
-        if (string.IsNullOrEmpty(className) || string.IsNullOrEmpty(processName))
-            return false;
-        return processName.Equals("explorer", StringComparison.OrdinalIgnoreCase) &&
+    public bool CanRecognizeHost(IntPtr hwnd, string className, string processName) =>
+        string.Equals(processName, ExplorerProcessName, StringComparison.OrdinalIgnoreCase) &&
+        !string.IsNullOrEmpty(className) && IsHostClass(className);
 
-               (className.Equals("CabinetWClass", StringComparison.OrdinalIgnoreCase) ||
+    public bool CanHandle(IntPtr hwnd, string className, string processName) =>
+        CanRecognizeHost(hwnd, className, processName) && IsInlineEnabled(className);
 
-                className.Equals("Progman", StringComparison.OrdinalIgnoreCase) ||
+    private static bool IsHostClass(string className) =>
+        className.Equals(ExplorerWindowClass, StringComparison.OrdinalIgnoreCase) || IsDesktopClassName(className);
 
-                className.Equals("WorkerW", StringComparison.OrdinalIgnoreCase));
-    }
+    private static bool IsInlineEnabled(string className) =>
+        !IsDesktopClassName(className) ||
+        PluginSettingsService.GetSetting("Lertaro.Plugins.CoreExtensions", "InlineSearchEnableDesktop", true);
 
     public bool CanTrigger(IntPtr focusedHwnd, string className)
     {
         if (focusedHwnd == IntPtr.Zero) return false;
+        var ancestors = new List<string>();
         var current = focusedHwnd;
         var sbClass = new StringBuilder(256);
         while (current != IntPtr.Zero)
@@ -36,13 +45,25 @@ public class ExplorerInlineSearchAdapter : IInlineSearchAdapter
             sbClass.Clear();
             ExplorerAdapterHelpers.GetClassName(current, sbClass, sbClass.Capacity);
             var cls = sbClass.ToString();
-            if (cls.Equals("SHELLDLL_DefView", StringComparison.OrdinalIgnoreCase))
-                return true;
-            if (cls.Equals("CabinetWClass", StringComparison.OrdinalIgnoreCase) ||
-                cls.Equals("Progman", StringComparison.OrdinalIgnoreCase) ||
-                cls.Equals("WorkerW", StringComparison.OrdinalIgnoreCase))
+            ancestors.Add(cls);
+            if (IsHostClass(cls))
                 break;
             current = ExplorerAdapterHelpers.GetParent(current);
+        }
+        return IsTriggerClassChain(ancestors);
+    }
+
+    // Confirm the focused list's actual host even if the foreground tracker is one event behind.
+    internal static bool IsTriggerClassChain(IEnumerable<string> classesFromFocus)
+    {
+        var hasDefView = false;
+        foreach (var cls in classesFromFocus)
+        {
+            if (string.IsNullOrEmpty(cls)) continue;
+            if (cls.Equals(DefViewClass, StringComparison.OrdinalIgnoreCase))
+                hasDefView = true;
+            if (IsHostClass(cls))
+                return hasDefView && IsInlineEnabled(cls);
         }
         return false;
     }
@@ -74,8 +95,7 @@ public class ExplorerInlineSearchAdapter : IInlineSearchAdapter
             ExplorerAdapterHelpers.GetClassName(hwnd, sbClass, sbClass.Capacity);
             var className = sbClass.ToString();
 
-            var isDesktop = className.Equals("Progman", StringComparison.OrdinalIgnoreCase) ||
-                             className.Equals("WorkerW", StringComparison.OrdinalIgnoreCase);
+            var isDesktop = IsDesktopClassName(className);
 
             var alwaysOpen = PluginSettingsService.GetSetting("Lertaro.Plugins.CoreExtensions", "InlineSearchAlwaysOpen", true);
 
@@ -188,6 +208,10 @@ public class ExplorerInlineSearchAdapter : IInlineSearchAdapter
 
     internal static bool ShouldDeferDirectOpenToApp(bool isDesktop, bool isDir, bool alwaysOpen)
         => isDesktop || (!isDir && alwaysOpen);
+
+    private static bool IsDesktopClassName(string className) =>
+        className.Equals(DesktopWindowClass, StringComparison.OrdinalIgnoreCase) ||
+        className.Equals(DesktopHostClass, StringComparison.OrdinalIgnoreCase);
 
     private bool TryLocateInExistingExplorer(string path, bool isDir, IntPtr explorerHwnd)
     {
