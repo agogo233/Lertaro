@@ -519,7 +519,7 @@
   "General_KeepSearchTextHint": "Neither closing the quick search window nor pressing Escape in the full window empties the search box. This lasts for the current session only: the text itself is never saved.",
   "General_LayoutReset": "Reset Layout Settings",
   "General_ResultTypeOrderTitle": "Result Type Priority",
-  "General_ResultTypeOrderHint": "Reorder Applications, System Settings, Files, and Folders for Quick Search. Type order breaks ties after match grade, priority, usage, and match position; it precedes name coverage. Placing applications or settings above files/folders lets their exact names compete as strong matches. Favorites and pinned rules remain first. A type trigger filters results when entered as the first character.",
+  "General_ResultTypeOrderHint": "Quick Search groups exact name matches first. Apps or system settings ranked above files or folders also join this group when the query matches a whole word at the start of the title. Within this group, manual priority comes first, followed by type, match grade, and usage. Elsewhere, type breaks ties after grade, priority, usage, and match position. Pins and favorites still take precedence. Start with a type trigger to search only that type.",
   "General_ResultTypeFiles": "Files",
   "General_ResultTypeFolders": "Folders",
   "General_ResultTypeTrigger": "Result type trigger character",
@@ -859,6 +859,11 @@
   "Search_TargetSourceFormat": "Target: {0}",
   "Search_MetadataSourceFormat": "Metadata: {0}",
   "Settings_History_Tab_Associations": "Query Associations",
+  "Settings_History_Tab_DialogFolders": "File dialogs",
+  "Settings_History_DialogFoldersHint": "Remember folders visited in Open and Save As dialogs for each app. Recent folders appear when the search box is empty. Turning this off stops recording and hides suggestions without deleting history.",
+  "Settings_History_DialogFoldersPlaceholder": "Filter by app or folder…",
+  "Settings_History_DialogFolderLimit": "Folders per app",
+  "Search_DialogFolderHistory": "Recently visited folders",
   "Settings_History_AssociationsHint": "Learned query-to-target associations recall an item after direct matches once you have organically opened it at least 3 times for the same query. Deleting entries here never resets path frecency.",
   "Settings_History_AssociationsPlaceholder": "Filter learned query associations...",
   "SettingsAlias_Exclusions": "ignore hide block omit filter priority rank boost demote pin",
@@ -1039,5 +1044,6 @@
   "ProjectedPlugin_MissingTitle": "Plugin assembly not found",
   "ProjectedPlugin_MissingDesc": "This plugin DLL was not found under the Plugins folder. Check your installation or open the Plugins page.",
   "SettingsAlias_LocalSend": "lan transfer share send file phone airdrop localsend compatible",
-  "Plugins_ComponentGoToSettings": "Configure →"
+  "Plugins_ComponentGoToSettings": "Configure →",
+  "Plugins_ComponentScope_PluginConfig": "Plugin config"
 }

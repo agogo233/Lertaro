@@ -4,11 +4,14 @@ using Lertaro.PluginSdk.Services;
 
 namespace Lertaro.Plugins.Arke;
 
-public class ArkePlugin : IPlugin, IConfigurable, ITranslationProvider
+public class ArkePlugin : IPlugin, IConfigurable, ITranslationProvider, IActionProvider
 {
-    internal const string Id = "Lertaro.Plugins.Arke";
     public string Name => "Arke";
     public string Description => TranslationService.Get("Arke_PluginDesc");
+
+    public IEnumerable<ISearchResultAction> GetActions() => [new ArkeOpenAction(), new ArkeLocateAction()];
+
+    public IEnumerable<IDynamicActionProvider> GetDynamicActionProviders() => [];
 
     public IReadOnlyList<string> SupportedCultures => TranslationService.GetSupportedCultures(System.Reflection.Assembly.GetExecutingAssembly());
 
@@ -49,13 +52,6 @@ public class ArkePlugin : IPlugin, IConfigurable, ITranslationProvider
                 DescriptionKey = "Plugins_Arke_EnableQuickNavDesc",
                 FieldType = ConfigFieldType.Boolean,
                 DefaultValue = true
-            },
-            new PluginConfigField
-            {
-                Key = "ExecutablePath",
-                LabelKey = "Arke_Path",
-                FieldType = ConfigFieldType.FilePath,
-                DefaultValue = ""
             }
         }
     };

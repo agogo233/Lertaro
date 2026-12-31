@@ -11,7 +11,7 @@ public sealed class ArkePluginTests
         {
             var strings = plugin.GetTranslations(culture);
             foreach (var key in plugin.GetConfigSchema().Fields.Select(field => field.LabelKey)
-                .Concat(["Arke_Description"]))
+                .Concat(["Arke_PluginDesc"]))
                 Assert.IsFalse(string.IsNullOrWhiteSpace(strings.GetValueOrDefault(key)), $"{culture}: {key}");
         }
     }

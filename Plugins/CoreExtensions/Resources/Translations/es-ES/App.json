@@ -519,7 +519,7 @@
   "General_KeepSearchTextHint": "Ni al cerrar la ventana de búsqueda rápida ni al pulsar Escape en la ventana completa se vacía el cuadro de búsqueda. Solo dura la sesión actual: el texto nunca se guarda.",
   "General_LayoutReset": "Restablecer Configuración de Diseño",
   "General_ResultTypeOrderTitle": "Prioridad de Tipo de Resultado",
-  "General_ResultTypeOrderHint": "Ordena aplicaciones, ajustes del sistema, archivos y carpetas en la búsqueda rápida. El tipo desempata después del grado de coincidencia, la prioridad, el uso y la posición, y antes de la proporción del nombre coincidente. Si aplicaciones o ajustes preceden a archivos y carpetas, sus nombres exactos compiten como coincidencias fuertes. Favoritos y reglas fijadas van primero. Escribe el activador de un tipo al principio para filtrar por él.",
+  "General_ResultTypeOrderHint": "La búsqueda rápida agrupa primero las coincidencias exactas de nombre. Las aplicaciones o los ajustes del sistema situados por encima de los archivos o las carpetas también entran en ese grupo si la búsqueda coincide con una palabra completa al inicio del título. El grupo se ordena por prioridad manual, tipo, grado de coincidencia y frecuencia de uso. En el resto, el tipo desempata tras el grado, la prioridad, el uso y la posición. Los elementos fijados y favoritos conservan su preferencia. Escribe el activador de tipo al principio para buscar solo ese tipo.",
   "General_ResultTypeFiles": "Archivos",
   "General_ResultTypeFolders": "Carpetas",
   "General_ResultTypeTrigger": "Carácter de activación del tipo de resultado",
@@ -859,6 +859,11 @@
   "Search_TargetSourceFormat": "Destino: {0}",
   "Search_MetadataSourceFormat": "Metadatos: {0}",
   "Settings_History_Tab_Associations": "Asociaciones de consulta",
+  "Settings_History_Tab_DialogFolders": "Diálogos de archivos",
+  "Settings_History_DialogFoldersHint": "Guarda por aplicación las carpetas visitadas en Abrir y Guardar como. Aparecen cuando el cuadro de búsqueda está vacío. Desactivar esta opción detiene el registro y oculta las sugerencias sin borrar el historial.",
+  "Settings_History_DialogFoldersPlaceholder": "Filtrar por aplicación o carpeta…",
+  "Settings_History_DialogFolderLimit": "Carpetas por aplicación",
+  "Search_DialogFolderHistory": "Carpetas recientes",
   "Settings_History_AssociationsHint": "Las asociaciones aprendidas consulta-destino recuperan un elemento después de las coincidencias directas cuando se ha abierto de forma orgánica al menos 3 veces para la misma consulta. Eliminar entradas aquí nunca reinicia la frecuencia por ruta.",
   "Settings_History_AssociationsPlaceholder": "Filtrar asociaciones aprendidas...",
   "SettingsAlias_Exclusions": "ignorar ocultar bloquear prioridad orden fijar",
@@ -1039,5 +1044,6 @@
   "ProjectedPlugin_MissingTitle": "No se encontró el complemento",
   "ProjectedPlugin_MissingDesc": "No se encontró el ensamblado en la carpeta Plugins. Comprueba la instalación o abre la página Complementos.",
   "SettingsAlias_LocalSend": "transferencia lan red local enviar recibir archivos movil compatible localsend",
-  "Plugins_ComponentGoToSettings": "Ajustes →"
+  "Plugins_ComponentGoToSettings": "Ajustes →",
+  "Plugins_ComponentScope_PluginConfig": "Config. del complemento"
 }

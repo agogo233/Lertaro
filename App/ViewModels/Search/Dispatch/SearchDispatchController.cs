@@ -1,6 +1,7 @@
 using System.Windows;
 using Lertaro.Core;
 using Lertaro.App.Services;
+using Lertaro.App.Services.InlineSearch;
 using Lertaro.PluginSdk.Services;
 using Lertaro.PluginSdk.Helpers;
 using Lertaro.Core.SearchIndex;
@@ -194,15 +195,8 @@ internal sealed class SearchDispatchController
         // The inline card is far shorter than the quick window, so it only lends 1 row to H5 and 3 to H3;
         // every other lifted history row keeps ranking by score inside Boosted/HistoryTail. AlwaysTop is a
         // user checkbox and does not spend a history slot, so pinning still works in the card.
-        // The directory grade cap exists to keep a preferred application/settings row ahead of an unrelated
-        // folder with the same leading word. That only makes sense while some type other than Files outranks
-        // Folders: when the user puts the file buckets first, the cap would demote the exact-named folder to
-        // DirectStrong and hand the win to a settings row that merely matched through a keyword, i.e. the exact
-        // opposite of the order they configured. Read once per query, like the type order the mapper resolves later.
-        var typeOrder = UserSettings.Load().ResultTypeOrder;
-        var demoteDirectoryIdentity = isInlineContext || SearchResultTypePriority.FoldersBehindAnotherType(typeOrder);
-        // An exact file name gets the same cap, but only here: the inline card has no type order to win.
-        var demotedFilesTypeRank = isInlineContext ? null : SearchResultTypePriority.FilesRankBehindAnotherType(typeOrder);
+        // Freeze type order across all streaming paints, including late provider results.
+        List<string> typeOrder = isInlineContext ? [] : [.. UserSettings.Load().ResultTypeOrder];
         // One trace session covers all streaming paints of this quick-window query. The switch only
         // controls whether the export action is offered; the trace itself never writes anything.
         var rankingTrace = !isInlineContext && UserSettings.Load().EnableRankingDetailsExport
@@ -212,9 +206,7 @@ internal sealed class SearchDispatchController
             rankRules.GetPriorityVerdict,
             SearchHistoryStore.ScoreSnapshot(DateTimeOffset.UtcNow),
             historyFiveMax: isInlineContext ? 1 : RankPolicy.HistoryFiveMax,
-            historyThreeMax: isInlineContext ? 3 : RankPolicy.HistoryThreeMax,
-            demoteDirectoryIdentity: demoteDirectoryIdentity,
-            demotedFilesTypeRank: demotedFilesTypeRank);
+            historyThreeMax: isInlineContext ? 3 : RankPolicy.HistoryThreeMax);
         // The engine truncates before the App can rank, so a high-priority row that matches weakly could
         // never arrive at all. Only high rules pay for the wider window; the default rule set has none.
         if (rankRules.HasHighPriorityRules)
@@ -225,7 +217,7 @@ internal sealed class SearchDispatchController
             isInlineContext,
             fileLimit,
             appLimit,
-            (resp, contextDir, token) => SearchResultMapper.BuildQuickResults(resp, searchQuery, hasScope || isInlineContext ? null : _getSearchScope(), contextDir, isInlineContext, originalValue, skipDisplayCap: hasTokens || hasScope || filenameLike, fileFilterScope: scopeDirective, folderScope: folderScope, instantPass: instantPass, rankContext: rankContext, rankingTrace: rankingTrace, categoryFilter: categoryFilter, cancellationToken: token, fileMatchCache: fileMatchCache),
+            (resp, contextDir, token) => SearchResultMapper.BuildQuickResults(resp, searchQuery, hasScope || isInlineContext ? null : _getSearchScope(), contextDir, isInlineContext, originalValue, skipDisplayCap: hasTokens || hasScope || filenameLike, fileFilterScope: scopeDirective, folderScope: folderScope, instantPass: instantPass, rankContext: rankContext, rankingTrace: rankingTrace, categoryFilter: categoryFilter, cancellationToken: token, fileMatchCache: fileMatchCache, typeOrder: typeOrder),
             state => _setIsSearching(state),
             (results, status, final) => ApplySearchResults(originalValue, searchQuery, results, status, final, rankingTrace, folderScope),
             HandleLocalServiceUnavailable,
@@ -261,14 +253,20 @@ internal sealed class SearchDispatchController
             _engine.CancelPendingSearch();
             _setIsSearching(false);
             var suggestion = ExplorerJumpSuggestionHelper.TryBuildSuggestion(_getIsInlineSearchContext(), _getSearchScope());
-            var openedFolderPaths = _getIsInlineSearchContext() && UserSettings.Load().ShowOpenedFoldersInInlineSearch && InlineSearchManager.Instance.ExplorerTracker.IsActiveWindowDialog
+            var tracker = _getIsInlineSearchContext() ? InlineSearchManager.Instance.ExplorerTracker : null;
+            var settings = UserSettings.Load();
+            var openedFolderPaths = tracker?.IsActiveWindowDialog == true && settings.ShowOpenedFoldersInInlineSearch
                 ? ExplorerPathService.GetOpenedFolderPaths()
                 : Array.Empty<string>();
+            var history = tracker?.IsActiveWindowDialog == true && settings.EnableDialogFolderHistory
+                ? DialogFolderHistory.Current.Folders(DialogFolderHistory.ProgramFor(tracker.ActiveHwnd), settings)
+                : [];
             var emptyStateResults = InlineEmptyStateResultHelper.Build(
                 suggestion,
                 openedFolderPaths,
                 TranslationManager.Instance["Search_LastDirectoryHeader"],
-                TranslationManager.Instance["Search_OpenedFoldersHeader"]);
+                TranslationManager.Instance["Search_OpenedFoldersHeader"],
+                history, TranslationManager.Instance["Search_DialogFolderHistory"], tracker?.ActivePath);
             if (emptyStateResults.Count > 0)
             {
                 _replaceResults(emptyStateResults);

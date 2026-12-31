@@ -4,14 +4,17 @@ using Lertaro.PluginSdk.Abstractions.Plugins.WindowAdapters;
 
 namespace Lertaro.Plugins.Arke;
 
-// Downstream of the merge this is a plain helper, not a registered IActivePathCollector:
-// ArkeAdapter is the single registered path collector for Arke, so the collector that would
-// re-report the same opened folders is intentionally not part of the interface (no double report).
-public sealed class ArkePathCollector
+public sealed class ArkePathCollector : IActivePathCollector
 {
     public string Name => "Arke";
     public string TargetName => Name;
     public bool CanHandle(string className) => className == "ArkeWindow";
+    // The class alone is not enough to claim a window; the process check keeps the claim to a real Arke,
+    // mirroring ArkeInlineSearchAdapter's host recognition.
+    public bool CanHandle(nint windowHwnd, string windowClassName, string processName) =>
+        windowHwnd != 0
+        && windowClassName == "ArkeWindow"
+        && processName.Equals("arke", StringComparison.OrdinalIgnoreCase);
 
     public string? TryGetPath(nint activeHwnd, string activeClassName, nint windowHwnd, string windowClassName, string processName)
     {
@@ -33,14 +36,35 @@ public sealed class ArkePathCollector
             if (window.Hwnd is not { } hex || !hex.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
                 || !nint.TryParse(hex.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var hwnd)
                 || hwnd == 0 || (activePaneOf != 0 && activePaneOf != hwnd)) continue;
+            var reported = new List<(OpenedFolder Folder, bool Active)>();
             foreach (var tab in window.Tabs ?? [])
             {
                 if (activePaneOf != 0 && !tab.Active) continue;
                 foreach (var pane in tab.Panes ?? [])
                     if ((activePaneOf == 0 || pane.Active) && pane.Location is { Kind: "folder", Path: { } path }
                         && Path.IsPathFullyQualified(path))
-                        yield return new OpenedFolder(path, hwnd);
+                        reported.Add((new OpenedFolder(NormalizePath(path), hwnd), tab.Active && pane.Active));
             }
+            // Arke reports tabs in its own order; the pane the user is looking at (the active tab's active
+            // pane) leads the list, every other entry keeps the order Arke reported it in.
+            foreach (var (folder, _) in reported.OrderByDescending(entry => entry.Active))
+                yield return folder;
+        }
+    }
+
+    // Arke reports a folder as it was opened: "C:/x" for a folder opened through the API, "C:\x"
+    // from its own UI. Everything on Lertaro's side compares paths in Windows form.
+    internal static string NormalizePath(string path)
+    {
+        var trimmed = Path.TrimEndingDirectorySeparator(path.Trim());
+        if (!Path.IsPathFullyQualified(trimmed)) return trimmed;
+        try
+        {
+            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(trimmed));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException)
+        {
+            return trimmed;
         }
     }
 }

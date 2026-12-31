@@ -1,4 +1,8 @@
+using System.Windows;
+using System.Windows.Controls;
 using Lertaro.App.Helpers;
+using Lertaro.App.Views.Controls;
+using Lertaro.App.Views.Settings;
 using Lertaro.App.ViewModels.Settings;
 using Lertaro.App.ViewModels.Settings.Plugins;
 using Lertaro.App.ViewModels.Settings.QuickPanel;
@@ -14,6 +18,64 @@ public sealed class SettingsSearchTargetTests
 
     [TestCleanup]
     public void Cleanup() => _vm.Cleanup();
+
+    [StaTestMethod]
+    public void DialogFolders_UsesSharedControlsAndStagesChangesUntilApply()
+    {
+        var settings = new UserSettings();
+        var history = new HistorySettingsViewModel(settings) { SelectedTab = "DialogFolders" };
+        var page = new HistorySettingsPage { DataContext = history };
+        var host = new Window
+        {
+            Content = page, Width = 900, Height = 620, Left = -10000, Top = -10000,
+            ShowActivated = false, ShowInTaskbar = false, WindowStyle = WindowStyle.None
+        };
+        try
+        {
+            host.Show();
+            host.UpdateLayout();
+            var panel = Assert.IsInstanceOfType<HistoryListControl>(page.FindName("TabDialogFolders"));
+            var limit = Assert.IsInstanceOfType<ComboBox>(panel.FindName("FolderLimit"));
+            var toggle = Assert.IsInstanceOfType<CheckBox>(panel.FindName("ChkEnable"));
+            Assert.IsTrue(limit.IsVisible && toggle.IsVisible);
+            Assert.HasCount(10, limit.Items);
+            Assert.AreEqual(5, limit.SelectedItem);
+            limit.SelectedItem = 7;
+            toggle.IsChecked = false;
+            Assert.AreEqual(7, history.DialogFolders.PerProgramLimit);
+            Assert.IsFalse(history.DialogFolders.IsHistoryEnabled);
+            Assert.AreEqual(5, settings.DialogFolderHistoryLimit);
+            Assert.IsTrue(settings.EnableDialogFolderHistory);
+
+            foreach (var (tab, name) in new[] { ("Search", "TabSearchHistory"), ("Keyword", "TabKeywordHistory"), ("Associations", "TabQueryAssociations") })
+            {
+                history.SelectedTab = tab;
+                host.UpdateLayout();
+                var other = Assert.IsInstanceOfType<HistoryListControl>(page.FindName(name));
+                Assert.IsTrue(other.IsVisible);
+                Assert.IsFalse(Assert.IsInstanceOfType<ComboBox>(other.FindName("FolderLimit")).IsVisible);
+                Assert.IsFalse(panel.IsVisible);
+            }
+        }
+        finally
+        {
+            host.Close();
+            history.Cleanup();
+        }
+    }
+
+    [TestMethod]
+    public void DialogFolders_ActivatesHistoryAndItsOwnControls()
+    {
+        foreach (var suffix in new[] { "", "/ChkEnable", "/FolderLimit", "/BtnClearAll" })
+        {
+            _vm.History.SelectedTab = "Search";
+            var entry = SettingsSearchIndex.Entries.Single(e => e.TargetElementName == "TabHistory/TabDialogFolders" + suffix);
+            entry.Activate!(_vm);
+            Assert.AreEqual("History", _vm.Navigation.LibraryTab);
+            Assert.AreEqual("DialogFolders", _vm.History.SelectedTab);
+        }
+    }
 
     [TestMethod]
     public void QueryAssociations_ActivatesItsOwnHistoryControls()
@@ -94,9 +156,9 @@ public sealed class SettingsSearchTargetTests
     [StaTestMethod]
     public void ExpandAncestorExpanders_OpensNestedCollapsedExpanders()
     {
-        var leaf = new System.Windows.Controls.TextBlock { Text = "Leaf" };
-        var inner = new System.Windows.Controls.Expander { IsExpanded = false, Content = leaf };
-        var outer = new System.Windows.Controls.Expander { IsExpanded = false, Content = inner };
+        var leaf = new TextBlock { Text = "Leaf" };
+        var inner = new Expander { IsExpanded = false, Content = leaf };
+        var outer = new Expander { IsExpanded = false, Content = inner };
 
         var expanded = SettingsWindowSearchActivationHelper.ExpandAncestorExpanders(leaf);
 
@@ -146,6 +208,44 @@ public sealed class SettingsSearchTargetTests
         Assert.IsTrue(dynamicEntries.Contains("UnprojectedExtraOption"));
     }
 
+    [StaTestMethod]
+    public void SelectSection_WithAnchor_ExpandsAndRevealsTheNamedTarget()
+    {
+        var window = new SettingsWindow();
+        try
+        {
+            window.SelectSection("Windows/QuickPanel#RowProjectedRecentFiles");
+            window.PageWindows.Measure(new Size(900, 500));
+            window.PageWindows.Arrange(new Rect(0, 0, 900, 500));
+            window.PageWindows.UpdateLayout();
+
+            var frame = new System.Windows.Threading.DispatcherFrame();
+            window.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.SystemIdle,
+                new Action(() => frame.Continue = false));
+            System.Windows.Threading.Dispatcher.PushFrame(frame);
+
+            var expander = Assert.IsInstanceOfType<Expander>(window.PageWindows.FindName("ExpRecentFiles"));
+            Assert.IsTrue(expander.IsExpanded);
+
+            // A nested anchor (tab section / row) lands on the exact hotkey row, not just the page top.
+            window.SelectSection("Hotkeys/Global#TabGlobal/RowQuickPanel");
+            Assert.AreEqual("Global", ((SettingsViewModel)window.DataContext).Hotkeys.SelectedTab);
+            window.PageHotkeys.Measure(new Size(900, 500));
+            window.PageHotkeys.Arrange(new Rect(0, 0, 900, 500));
+            window.PageHotkeys.UpdateLayout();
+            var hotkeyFrame = new System.Windows.Threading.DispatcherFrame();
+            window.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.SystemIdle,
+                new Action(() => hotkeyFrame.Continue = false));
+            System.Windows.Threading.Dispatcher.PushFrame(hotkeyFrame);
+            Assert.IsNotNull(SettingsWindowSearchActivationHelper.ResolveNamedElement(window.PageHotkeys, "TabGlobal/RowQuickPanel"));
+        }
+        finally
+        {
+            (window.DataContext as SettingsViewModel)?.Cleanup();
+            window.Close();
+        }
+    }
+
     [TestMethod]
     public void ApplyErrorMessage_UpdatesHasApplyErrorAndClearsViaDismissCommand()
     {
@@ -179,15 +279,15 @@ public sealed class SettingsSearchTargetTests
             // Backup & About embeds AboutSettingsPage (which sets DataContext = this); verify the
             // host container reveals it when selected without inheriting the wrong DataContext.
             window.SelectSection("System/BackupAbout");
-            window.PageSystem.Measure(new System.Windows.Size(800, 600));
-            window.PageSystem.Arrange(new System.Windows.Rect(0, 0, 800, 600));
+            window.PageSystem.Measure(new Size(800, 600));
+            window.PageSystem.Arrange(new Rect(0, 0, 800, 600));
             window.PageSystem.UpdateLayout();
-            var aboutHost = window.PageSystem.FindName("TabBackupAboutHost") as System.Windows.FrameworkElement;
-            var aboutTab = window.PageSystem.FindName("TabBackupAbout") as System.Windows.FrameworkElement;
+            var aboutHost = window.PageSystem.FindName("TabBackupAboutHost") as FrameworkElement;
+            var aboutTab = window.PageSystem.FindName("TabBackupAbout") as FrameworkElement;
             Assert.IsNotNull(aboutHost);
             Assert.IsNotNull(aboutTab);
-            Assert.AreEqual(System.Windows.Visibility.Visible, aboutHost!.Visibility);
-            Assert.AreEqual(System.Windows.Visibility.Visible, aboutTab!.Visibility);
+            Assert.AreEqual(Visibility.Visible, aboutHost!.Visibility);
+            Assert.AreEqual(Visibility.Visible, aboutTab!.Visibility);
         }
         finally
         {
